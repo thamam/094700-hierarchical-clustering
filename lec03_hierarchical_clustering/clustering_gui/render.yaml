@@ -1,0 +1,9 @@
+# Standalone Blueprint for this folder (if it is the repo root).
+# In the course repository, Render uses the Blueprint at the repository
+# root, which sets rootDir: lec03_hierarchical_clustering/clustering_gui.
+services:
+  - type: web
+    name: 094700-hierarchical-clustering
+    runtime: docker
+    plan: free
+    healthCheckPath: /

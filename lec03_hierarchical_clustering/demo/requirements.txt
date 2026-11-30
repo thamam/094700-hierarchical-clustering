@@ -1,0 +1,6 @@
+# 094700 Lecture 3 — Hierarchical Clustering demo
+# Tested with Python 3.11–3.13 (Homebrew python3 is fine).
+numpy>=1.24
+scipy>=1.11
+scikit-learn>=1.4
+matplotlib>=3.7

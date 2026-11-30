@@ -1,0 +1,8 @@
+# 094700 Lecture 3 — Hierarchical clustering GUI (Plotly Dash)
+# Tested with Python 3.13 and the versions noted on the right.
+dash>=4.0,<5          # 4.5.2
+plotly>=5.22          # 7.2.0
+numpy>=1.24           # 2.5.5
+scipy>=1.11           # 1.18.1
+scikit-learn>=1.4     # 1.9.1
+matplotlib>=3.7       # 3.11.2  (export grid, PNG + PDF)
