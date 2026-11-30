@@ -1,0 +1,17 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+.ipynb_checkpoints/
+exports/
+
+# Node
+node_modules/
+
+# Secrets and local env
+.env
+.env.*
+
+# OS / editor
+.DS_Store

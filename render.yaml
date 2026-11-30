@@ -1,0 +1,11 @@
+# Render Blueprint for the Lecture 3 hierarchical-clustering app.
+# Connecting this repository in the Render dashboard (New > Blueprint)
+# will offer a free web service with these settings.
+services:
+  - type: web
+    name: 094700-hierarchical-clustering
+    runtime: docker
+    plan: free
+    rootDir: lec03_hierarchical_clustering/clustering_gui
+    dockerfilePath: Dockerfile
+    healthCheckPath: /
