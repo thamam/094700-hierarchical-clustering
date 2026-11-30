@@ -8,7 +8,7 @@ This lecture folder has two parts. Run each from its own directory.
 
 ## `demo/` — walkthrough script
 
-A Python script that follows the lecture slides in order: a from-scratch agglomerative implementation, the worked examples from the slides (MIN, MAX, Group Average, Centroid, Ward), checks against `scipy` and `sklearn`, and figures written to `demo/lec3_figures/`. A pre-built copy of those figures is already in that folder.
+A Python script that follows the lecture slides in order: a from-scratch agglomerative implementation, the worked examples from the slides (MIN, MAX, Group Average, Centroid, Ward), checks against `scipy` and `sklearn`, and figures written to `demo/lec3_figures/` (`make run` generates them).
 
 ```bash
 cd lec03_hierarchical_clustering/demo

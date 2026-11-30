@@ -10,8 +10,7 @@ Based on: *Introduction to Data Mining*, Tan, Steinbach and Kumar
 Lecture 3, in slide order. It includes a from-scratch (naive) agglomerative
 implementation, checks the lecture’s worked examples, compares the merges
 against `scipy.cluster.hierarchy` and `sklearn.cluster.AgglomerativeClustering`,
-and writes figures to `lec3_figures/` next to the script. A pre-built copy of
-those figures is already in this folder.
+and writes figures to `lec3_figures/` next to the script (`make run` generates them).
 
 ## Setup and run (macOS)
 
