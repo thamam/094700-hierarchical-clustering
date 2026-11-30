@@ -1,0 +1,45 @@
+# 094700 Hierarchical Clustering (Lecture 3)
+
+An interactive browser app for the Technion course **094700 Introduction to Data Science and Engineering**, taught by Dr. Tomer Harari Hamam (Winter 2026). Based on *Introduction to Data Mining* (Tan, Steinbach and Kumar).
+
+Generate a 2-D dataset, pick a cluster distance from the lecture table (**MIN, MAX, Group Average, Centroid, Ward**), and watch the scatter plot and the dendrogram grow merge by merge. You can cut the tree at any K, compare the five methods, measure the distance between two points, and view the similarity matrix.
+
+The app is built for a projector: large type, high contrast, and colorblind-safe colors. Each visitor has their own session — your data, cache, and animation are not shared with anyone else.
+
+This folder is `lec03_hierarchical_clustering/clustering_gui/` in the course repository. Run every command below from this folder; the Makefile targets are unchanged. It is the public source for a [Render](https://render.com/) deployment. The Blueprint at the repository root (`render.yaml`) sets `rootDir: lec03_hierarchical_clustering/clustering_gui` so Render builds this folder with Docker. In public mode (`PUBLIC_MODE=1`, the default in the Docker image), Export offers a browser download of the PNG and PDF and does not write files on the server.
+
+## How to run it locally
+
+Python 3 is assumed (Homebrew's `python3` is fine). From this folder (`lec03_hierarchical_clustering/clustering_gui`):
+
+```bash
+make init    # create .venv and install dash, plotly, numpy, scipy, scikit-learn, matplotlib
+make run     # start the app, then open http://127.0.0.1:8050 in Chrome or Safari
+```
+
+`make run` calls `make init` first, so a single `make run` is enough on a fresh copy. Press **Ctrl+C** in the terminal to stop the app. Other targets:
+
+```bash
+make show        # like run, and also opens the browser for you
+make test        # self-test (about 10 s, no browser needed)
+make clean       # remove exports/ and __pycache__
+make distclean   # also remove .venv
+make             # print the target list
+```
+
+Overrides: `make init PYTHON=/opt/homebrew/bin/python3`, `make run PORT=8060`.
+You can also run it directly: `.venv/bin/python app.py --port 8050 --open`.
+
+Tip for class: the layout fits a 1920×1080 screen. On a lower-resolution projector, zoom the browser out (⌘ −) rather than scrolling.
+
+## How to use it
+
+1. Adjust the data controls (number of points, true clusters, shape, spread, outliers, seed) and press **Generate data**.
+2. Pick a linkage (MIN, MAX, Group Average, Centroid, or Ward) and a point metric. Centroid and Ward always use Euclidean distance.
+3. Press **▶ Run** (or **Run all 5**). In **Animate** mode the tree grows step by step; drag the replay slider or use Play / Pause / step.
+4. Move **K** to cut the dendrogram live. **ARI** scores the cut against the true labels.
+5. Optional tools: measure the distance between two points, compute the similarity matrix, or export a comparison grid of all five methods (PNG + PDF download).
+
+## License
+
+This project is released under the [MIT License](../../LICENSE). Copyright (c) 2026 Tomer Harari Hamam.
