@@ -18,8 +18,8 @@ Each lecture folder has its own README with a short description and run instruct
 ## Quick start
 
 ```bash
-git clone https://github.com/thamam/094700-intro-to-data-science.git
-cd 094700-intro-to-data-science
+git clone https://github.com/thamam/094700-hierarchical-clustering.git
+cd 094700-hierarchical-clustering
 ```
 
 **Lecture 3 (Python, recommended starting point).** From either lecture-3 folder:
