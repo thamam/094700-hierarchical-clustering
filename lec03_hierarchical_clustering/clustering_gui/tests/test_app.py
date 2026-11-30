@@ -21,6 +21,11 @@ What is checked
      dragging, Generate), the replay slider, and the one-line formulas.
   7. Multi-user / public-host guards: server-side input caps, PUBLIC_MODE
      skips the exports/ disk write, and `server = app.server` for gunicorn.
+  8. Prepared teaching presets: each of the five examples (plus the two-moons
+     shape variant) is fixed and reproducible; scipy linkage / fcluster agree
+     with the app; the claimed ARI pattern holds for every linkage; Centroid
+     inversion is non-monotone; the Dash loader clears the cache, sets K and
+     the suggested linkage, and shows the on-screen note.
 Every check prints a line; the script exits non-zero on the first failure.
 """
 from __future__ import annotations
@@ -662,6 +667,203 @@ def test_multiuser_guards():
     check(A.server is A.app.server, "server = app.server (gunicorn entry point)")
 
 
+def test_presets():
+    print("\n[8] Prepared teaching presets")
+    import app as A
+    from dash import no_update
+    from scipy.cluster.hierarchy import fcluster, linkage as sp_linkage
+
+    try:
+        hc.generate_preset("no-such-preset")
+        check(False, "unknown preset must fail")
+    except ValueError:
+        check(True, "unknown preset id raises ValueError")
+
+    # Same seed / same call -> identical coordinates, and every claim holds.
+    cases = [("chaining", None), ("outliers", None),
+             ("shape", "elongated"), ("shape", "moons"),
+             ("spread", None), ("inversion", None)]
+    for pid, variant in cases:
+        X, y, meta = hc.generate_preset(pid, variant)
+        X2, y2, meta2 = hc.generate_preset(pid, variant)
+        check(np.array_equal(X, X2) and np.array_equal(y, y2),
+              f"{pid}{'' if not variant else ' / ' + variant}: reproducible")
+        check(X.ndim == 2 and X.shape[1] == 2 and len(y) == len(X)
+              and np.isfinite(X).all() and 2 <= len(X) <= hc.N_MAX,
+              f"{pid}: finite 2-D points, n={len(X)} within caps")
+        check(meta["note"].startswith("What to look for:"),
+              f"{pid}: on-screen note starts with 'What to look for:'")
+        check(meta["method"] in hc.LINKAGES and 1 <= meta["k"] <= len(X),
+              f"{pid}: suggested method {meta['method']} and K={meta['k']}")
+        k = int(meta["k"])
+        core = np.asarray(meta["core"], bool)
+        check(core.shape == y.shape and core.any(),
+              f"{pid}: core mask covers at least one point")
+        scores_all, scores_core = {}, {}
+        for m in hc.LINKAGES:
+            Z = hc.compute_linkage(X, m, "euclidean")
+            check(np.allclose(Z, sp_linkage(X, method=m)),
+                  f"{pid} {hc.LINKAGE_SHORT[m]}: identical to scipy.linkage")
+            lab = hc.cut_k(Z, len(X), k)
+            if not hc.has_inversion(Z):
+                ref = fcluster(Z, k, criterion="maxclust")
+                if len(np.unique(ref)) == k:
+                    check(adjusted_rand_score(ref, lab) == 1.0,
+                          f"{pid} {hc.LINKAGE_SHORT[m]} K={k}: cut_k == fcluster")
+            scores_all[m] = hc.ari(y, lab)
+            scores_core[m] = hc.ari(y[core], lab[core])
+
+        if pid == "chaining":
+            check(scores_core["single"] < 0.2,
+                  f"chaining: MIN core ARI is low ({scores_core['single']:+.3f}) "
+                  "— it fused the blobs")
+            for m in ("complete", "average", "ward"):
+                check(scores_core[m] > 0.9,
+                      f"chaining: {hc.LINKAGE_SHORT[m]} core ARI "
+                      f"{scores_core[m]:+.3f} splits the blobs")
+        elif pid == "outliers":
+            check(scores_core["complete"] < 0.2 and scores_all["complete"] < 0.3,
+                  f"outliers K=2: MAX fails (core ARI {scores_core['complete']:+.3f}, "
+                  f"all-point ARI {scores_all['complete']:+.3f})")
+            for m in ("average", "ward"):
+                check(scores_core[m] > 0.9 and scores_all[m] > 0.8,
+                      f"outliers K=2: {hc.LINKAGE_SHORT[m]} recovers the "
+                      f"two clusters (core ARI {scores_core[m]:+.3f})")
+            # K = 3: MAX recovers the two inlier clusters and gives the
+            # outliers a cluster of their own.
+            Zmax = hc.compute_linkage(X, "complete", "euclidean")
+            lab3 = hc.cut_k(Zmax, len(X), 3)
+            check(hc.ari(y[core], lab3[core]) > 0.9,
+                  "outliers K=3: MAX recovers the two compact clusters")
+            own = False
+            for c in np.unique(lab3):
+                members = y[lab3 == c]
+                if len(members) and np.all(members == hc.OUTLIER_LABEL):
+                    own = True
+            check(own, "outliers K=3: MAX gives the outliers their own cluster")
+        elif pid == "shape":
+            tag = variant
+            check(scores_all["single"] > 0.95,
+                  f"shape/{tag}: MIN recovers each shape "
+                  f"(ARI {scores_all['single']:+.3f})")
+            for m in ("complete", "average", "ward"):
+                check(scores_all[m] < 0.45,
+                      f"shape/{tag}: {hc.LINKAGE_SHORT[m]} cuts across "
+                      f"(ARI {scores_all[m]:+.3f})")
+        elif pid == "spread":
+            check(scores_all["complete"] < 0.45,
+                  f"spread: MAX breaks the wide cluster "
+                  f"(ARI {scores_all['complete']:+.3f})")
+            check(scores_all["ward"] < 0.5,
+                  f"spread: Ward also splits the wide cluster "
+                  f"(ARI {scores_all['ward']:+.3f})")
+            check(scores_all["average"] > 0.9
+                  and scores_all["average"] > scores_all["complete"]
+                  and scores_all["average"] > scores_all["ward"],
+                  f"spread: Group Average keeps both clusters "
+                  f"(ARI {scores_all['average']:+.3f}), between / above MAX and Ward")
+        elif pid == "inversion":
+            Zc = hc.compute_linkage(X, "centroid", "euclidean")
+            h = hc.display_heights(Zc, "centroid")
+            check(hc.has_inversion(Zc),
+                  "inversion: Centroid dendrogram is non-monotone")
+            check(h[-1] < h[-2] - 1e-9,
+                  f"inversion: last Centroid merge {h[-1]:.4f} is lower "
+                  f"than the previous {h[-2]:.4f}")
+            # The exact lecture-demo heights (pairs at 0.2, then 7.049, 6.843).
+            check(np.allclose(h[:3], 0.2) and abs(h[3] - 7.0491) < 1e-3
+                  and abs(h[4] - 6.8427) < 1e-3,
+                  "inversion: merge heights match the slide-12 example")
+            check(hc.cut_height(Zc, "centroid", len(X), 2) is None,
+                  "inversion: no clean horizontal cut at K=2")
+            for m in ("single", "complete", "average", "ward"):
+                Zm = hc.compute_linkage(X, m, "euclidean")
+                check(not hc.has_inversion(Zm),
+                      f"inversion: {hc.LINKAGE_SHORT[m]} is monotone")
+
+    # The inversion coordinates are the ones used on the lecture slides /
+    # in the lecture demo (three tight pairs L, R, T).
+    check(np.allclose(hc.generate_preset("inversion")[0], hc.INVERSION_POINTS),
+          "inversion points are the lecture-demo L, R, T pairs")
+
+    # Dash loader
+    A.PUBLIC_MODE = False
+    out = call(A.load_preset, "preset", "chaining", "elongated")
+    data, cache = out[0], out[1]
+    check(len(data["X"]) == 72 and data.get("preset") == "chaining"
+          and cache == {} and out[2] == 0 and out[3] is False,
+          "load Chaining: fixed data, cache cleared, animation reset")
+    check(out[4] == 2 and out[13] == "single" and out[14] == "euclidean"
+          and out[15] == "auto" and out[16] is None,
+          "load Chaining: suggested K=2, linkage MIN, Euclidean, Auto centres")
+    check(out[7] == 72 and out[8] == 2, "load Chaining: sliders follow n and true k")
+
+    out_c = call(A.load_preset, "preset", "custom", "elongated")
+    check(all(v is no_update for v in out_c),
+          "load Custom: current data is left alone")
+
+    out_m = call(A.load_preset, "preset", "shape", "moons")
+    out_e = call(A.load_preset, "preset", "shape", "elongated")
+    check(out_m[0]["X"] != out_e[0]["X"] and out_m[0].get("variant") == "moons"
+          and out_e[0].get("variant") == "elongated" and out_m[13] == "single",
+          "Shape variant: Two moons and Elongated load different fixed data")
+
+    out_i = call(A.load_preset, "preset", "inversion", "elongated")
+    check(len(out_i[0]["X"]) == 6 and out_i[4] == 2
+          and out_i[13] == "centroid" and out_i[1] == {},
+          "load Inversion: 6 slide points, K=2, Centroid, cache cleared")
+    # Status is two short lines so it does not run off a 1024px-wide window.
+    cache_i = call(A.actions, "btn-runall", 1, 1, 1, 1,
+                   6, 3, 0.0, "blobs", 0, 0,
+                   out_i[0], {}, "centroid", "euclidean", "final", 2)[1]
+    _, _, st_k2, _ = A.build_view(out_i[0], cache_i, "centroid", "euclidean",
+                                  "final", 5, 2, [])
+    check(st_k2.startswith("Final result · 5 merges · cut at K = 2")
+          and st_k2.endswith("Inversion: no clean cut line (K taken by merge order)")
+          and "dendrogram heights are not monotone" not in st_k2
+          and len(st_k2.splitlines()) == 2,
+          "inversion K=2 status is two short lines (no overflow sentence)")
+    _, _, st_k3, _ = A.build_view(out_i[0], cache_i, "centroid", "euclidean",
+                                  "final", 5, 3, [])
+    check(st_k3.startswith("Final result · 5 merges · cut at K = 3")
+          and st_k3.endswith("Inversion: heights are not monotone")
+          and len(st_k3.splitlines()) == 2,
+          "inversion K=3 status notes non-monotone heights on a second line")
+    _, _, st_max, _ = A.build_view(out_i[0], cache_i, "complete", "euclidean",
+                                   "final", 5, 2, [])
+    check(st_max == "Final result · 5 merges · cut at K = 2",
+          "MAX on the inversion points (monotone) has a one-line status")
+
+    check(A.custom_after_generate(1) == "custom",
+          "Generate data switches the picker back to Custom")
+
+    note, style = A.preset_note_ui("outliers", "elongated")
+    check(note.startswith("What to look for:") and "K = 3" in note
+          and style.get("display") == "none",
+          "Outliers note mentions K = 3; the shape-variant toggle is hidden")
+    note_s, style_s = A.preset_note_ui("shape", "moons")
+    check("moon" in note_s.lower() and style_s.get("display") == "block",
+          "Shape + Two moons: moons note, variant toggle visible")
+    note_c, _ = A.preset_note_ui("custom", "elongated")
+    check(note_c == "", "Custom: no on-screen note")
+
+    # Loading a preset does not write exports even if PUBLIC_MODE is on,
+    # and the subsequent Generate path still works.
+    prev = A.PUBLIC_MODE
+    A.PUBLIC_MODE = True
+    try:
+        d = out[0]
+        gen = call(A.actions, "btn-generate", 1, 1, 1, 1,
+                   60, 3, 0.8, "blobs", 5, 42,
+                   d, {"stale": 1}, "single", "euclidean", "final", 2)
+        check(len(gen[0]["X"]) == 60 and gen[1] == {}
+              and "preset" not in gen[0],
+              "PUBLIC_MODE: Generate after a preset makes ordinary data "
+              "and clears the cache")
+    finally:
+        A.PUBLIC_MODE = prev
+
+
 if __name__ == "__main__":
     test_data_generation()
     test_linkage_against_slides_and_scipy()
@@ -670,4 +872,5 @@ if __name__ == "__main__":
     test_distance_and_matrix()
     test_round3()
     test_multiuser_guards()
+    test_presets()
     print(f"\nALL {N_CHECKS} CHECKS PASSED")

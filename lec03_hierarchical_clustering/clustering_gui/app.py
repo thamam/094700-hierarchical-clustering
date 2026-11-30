@@ -76,6 +76,27 @@ def make_dataset(params: hc.DataParams) -> dict:
             "stamp": dt.datetime.now().isoformat()}
 
 
+def make_preset_dataset(preset_id: str, variant: str | None = None) -> dict:
+    """Pack a prepared teaching example into the same Store shape as
+    make_dataset. The points are fixed (not re-drawn from the sliders)."""
+    X, y, meta = hc.generate_preset(preset_id, variant)
+    n_true = int(meta["n_true"])
+    extra = ""
+    if preset_id == "shape" and meta.get("variant") == "moons":
+        extra = " · two moons"
+    elif preset_id == "shape":
+        extra = " · elongated"
+    desc = (f"Preset · {meta['title']}{extra} · n={len(X)} · "
+            f"{n_true} true clusters")
+    params = dict(n=int(len(X)), k=n_true, spread=float(meta["spread"]),
+                  shape=meta["shape"], outlier_pct=float(meta["outlier_pct"]),
+                  seed=int(meta["seed"]), centers=None)
+    return {"X": X.tolist(), "y": y.tolist(), "desc": desc,
+            "params": params, "preset": meta["id"],
+            "variant": meta.get("variant"),
+            "stamp": dt.datetime.now().isoformat()}
+
+
 def unpack(data):
     return np.asarray(data["X"], float), np.asarray(data["y"], int)
 
@@ -355,12 +376,16 @@ def build_view(data, cache, method, metric, mode, step, k, show_truth,
         leaf_c = lab
         dd = dendro_figure(Z, method, n, "final", n - 1, k, leaf_c)
         score = hc.ari(y, lab)
-        note = ""
+        status = f"Final result · {n - 1} merges · cut at K = {k}"
         if hc.has_inversion(Z):
-            note = "  ·  inversion: dendrogram heights are not monotone"
+            # Second line, kept short so it fits a projector and a ~1024px
+            # window. CSS (.status { white-space: pre-line }) honors the
+            # newline and wraps if the first line is still tight.
             if hc.cut_height(Z, method, n, k) is None:
-                note += " (no clean cut line here; K taken by merge order)"
-        status = f"Final result · {n - 1} merges · cut at K = {k}{note}"
+                status += ("\nInversion: no clean cut line "
+                           "(K taken by merge order)")
+            else:
+                status += "\nInversion: heights are not monotone"
         return sc, dd, status, f"ARI (K = {k}) = {score:.3f}"
     # animate
     step = int(min(max(int(step or 0), 0), n - 1))
@@ -629,11 +654,37 @@ def labeled(label, comp, hint=None):
 
 def build_layout():
     d0 = make_dataset(DEFAULTS)
+    preset_options = (
+        [{"label": html.Div([
+              html.Div("Custom", className="tile-name"),
+              html.Div("your own data", className="tile-desc")]),
+          "value": "custom"}]
+        + [{"label": html.Div([
+              html.Div(hc.PRESET_META[pid]["short"], className="tile-name"),
+              html.Div(hc.PRESET_META[pid]["tile_desc"], className="tile-desc")]),
+            "value": pid} for pid in hc.PRESET_IDS]
+    )
+    preset_panel = panel(
+        "Prepared examples",
+        dcc.RadioItems(id="preset", value="custom", className="tiles preset-tiles",
+                       options=preset_options),
+        html.Div([
+            html.Span("Shape variant", className="ctl-label"),
+            dcc.RadioItems(
+                id="shape-variant", value="elongated", inline=True,
+                className="radio-big segmented",
+                options=[{"label": "Elongated", "value": "elongated"},
+                         {"label": "Two moons", "value": "moons"}]),
+        ], id="shape-variant-wrap", className="ctl",
+           style={"display": "none"}),
+        html.Div(id="preset-note", className="preset-note"),
+        cls="preset-panel",
+    )
     data_panel = panel(
         "1 · Data",
         labeled("Number of points", dcc.Slider(
-            id="n-points", min=10, max=300, step=1, value=DEFAULTS.n,
-            marks={10: "10", 100: "100", 200: "200", 300: "300"})),
+            id="n-points", min=6, max=300, step=1, value=DEFAULTS.n,
+            marks={6: "6", 10: "10", 100: "100", 200: "200", 300: "300"})),
         labeled("True clusters  (Two moons: always 2)", dcc.Slider(
             id="n-clusters", min=1, max=6, step=1, value=DEFAULTS.k,
             marks={i: str(i) for i in range(1, 7)})),
@@ -772,6 +823,7 @@ def build_layout():
             html.Div("094700 Intro to Data Science & Engineering · Lecture 3 · "
                      "Dr. Tomer Harari Hamam", className="sub"),
         ]),
+        preset_panel,
         html.Div([
             html.Aside([data_panel, method_panel], className="sidebar"),
             html.Main([
@@ -812,7 +864,7 @@ app.layout = build_layout
 # ---------------------------------------------------------------------------
 # Callbacks
 # ---------------------------------------------------------------------------
-@app.callback(Output("seed", "value"), Input("seed-random", "n_clicks"),
+@app.callback(Output("seed", "value", allow_duplicate=True), Input("seed-random", "n_clicks"),
               prevent_initial_call=True)
 def random_seed(_):
     return int(np.random.default_rng().integers(0, 100000))
@@ -1145,7 +1197,7 @@ def download_csv(_n, spec, values, order, data, cache, method):
 # ---------------------------------------------------------------------------
 # Clickable cached pills
 # ---------------------------------------------------------------------------
-@app.callback(Output("linkage", "value"),
+@app.callback(Output("linkage", "value", allow_duplicate=True),
               Output("mode", "value", allow_duplicate=True),
               Output("playing", "data", allow_duplicate=True),
               Input({"type": "pill", "method": ALL}, "n_clicks"),
@@ -1230,6 +1282,71 @@ def replay_slider(scrub, step, mode, data):
         return int(min(max(scrub, 0), last)), False, no_update, last, marks, disabled
     s = int(min(max(int(step or 0), 0), last))
     return no_update, no_update, s, last, marks, disabled
+
+
+# ---------------------------------------------------------------------------
+# Prepared examples
+# ---------------------------------------------------------------------------
+@app.callback(
+    Output("data", "data", allow_duplicate=True),
+    Output("cache", "data", allow_duplicate=True),
+    Output("step", "data", allow_duplicate=True),
+    Output("playing", "data", allow_duplicate=True),
+    Output("k", "value", allow_duplicate=True),
+    Output("k", "max", allow_duplicate=True),
+    Output("data-desc", "children", allow_duplicate=True),
+    Output("n-points", "value"),
+    Output("n-clusters", "value"),
+    Output("spread", "value"),
+    Output("shape", "value"),
+    Output("outliers", "value"),
+    Output("seed", "value", allow_duplicate=True),
+    Output("linkage", "value", allow_duplicate=True),
+    Output("metric", "value"),
+    Output("center-mode", "value"),
+    Output("anchors", "data", allow_duplicate=True),
+    Input("preset", "value"),
+    Input("shape-variant", "value"),
+    prevent_initial_call=True)
+def load_preset(preset_id, variant="elongated"):
+    """Load a prepared example: fixed points, suggested K and linkage,
+    empty cache. Custom leaves the current data alone (Generate is how
+    you go back to ordinary random data)."""
+    nu = no_update
+    if not preset_id or preset_id == "custom" or preset_id not in hc.PRESET_IDS:
+        return (nu,) * 17
+    d = make_preset_dataset(preset_id, variant)
+    p = d["params"]
+    n = int(p["n"])
+    k_sugg = int(hc.PRESET_META[preset_id]["k"])
+    kmax = int(min(20, n))
+    method = hc.PRESET_META[preset_id]["method"]
+    return (d, {}, 0, False, min(k_sugg, kmax), kmax, d["desc"],
+            n, int(p["k"]), float(p["spread"]), p["shape"],
+            float(p["outlier_pct"]), int(p["seed"]),
+            method, "euclidean", "auto", None)
+
+
+@app.callback(
+    Output("preset", "value", allow_duplicate=True),
+    Input("btn-generate", "n_clicks"),
+    prevent_initial_call=True)
+def custom_after_generate(_):
+    """Generate always leaves prepared-example mode, even if the sliders
+    still show the last preset's settings."""
+    return "custom"
+
+
+@app.callback(
+    Output("preset-note", "children"),
+    Output("shape-variant-wrap", "style"),
+    Input("preset", "value"),
+    Input("shape-variant", "value"))
+def preset_note_ui(preset_id, variant="elongated"):
+    note = hc.preset_note(preset_id, variant)
+    style = ({"display": "block"} if preset_id == "shape"
+             else {"display": "none"})
+    return (note or ""), style
 
 
 if __name__ == "__main__":

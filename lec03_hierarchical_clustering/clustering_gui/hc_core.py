@@ -283,6 +283,242 @@ def true_cluster_count(p: DataParams) -> int:
 
 
 # ---------------------------------------------------------------------------
+# Prepared teaching presets
+# ---------------------------------------------------------------------------
+# Five fixed, seeded datasets that make one point about a cluster distance
+# (or about Centroid inversion). Used by the "Prepared examples" tiles in
+# the GUI. Coordinates are generated here so tests can check the claims
+# without going through Dash.
+
+PRESET_IDS = ("chaining", "outliers", "shape", "spread", "inversion")
+SHAPE_VARIANTS = ("elongated", "moons")
+
+# Tile labels and the projector "What to look for" notes.
+PRESET_META = {
+    "chaining": dict(
+        title="Chaining — a weakness of MIN",
+        short="1 · Chaining",
+        tile_desc="weakness of MIN",
+        method="single",
+        k=2,
+        n_true=2,
+        note=("What to look for: MIN follows the thin bridge and fuses the two "
+              "blobs, so a K = 2 cut has to break one of them. Switch to MAX, "
+              "Group Average or Ward — they ignore the bridge and split the "
+              "blobs correctly."),
+    ),
+    "outliers": dict(
+        title="Outliers — a weakness of MAX",
+        short="2 · Outliers",
+        tile_desc="weakness of MAX",
+        method="complete",
+        k=2,
+        n_true=2,
+        note=("What to look for: at K = 2, MAX often isolates a far-away point "
+              "instead of splitting the two compact clusters. Try K = 3: MAX "
+              "may still give an outlier its own cluster. Group Average and "
+              "Ward absorb the outliers and recover the two clusters already "
+              "at K = 2."),
+    ),
+    "shape": dict(
+        title="Shape — elongated and non-globular clusters",
+        short="3 · Shape",
+        tile_desc="elongated / moons",
+        method="single",
+        k=2,
+        n_true=2,
+        note=("What to look for: MIN walks along each long cluster and keeps "
+              "both shapes whole. MAX, Group Average and Ward prefer compact, "
+              "round groups, so they cut straight across the two strands. "
+              "Switch to Two moons to see the same effect on curved clusters."),
+        note_moons=("What to look for: MIN follows the curved nearest-neighbour "
+                    "path and recovers each moon. MAX, Group Average and Ward "
+                    "cut straight across because they favour compact clusters."),
+    ),
+    "spread": dict(
+        title="Spread and size — a wide cluster next to a tight one",
+        short="4 · Spread & size",
+        tile_desc="unequal size / spread",
+        method="complete",
+        k=2,
+        n_true=2,
+        note=("What to look for: MAX breaks the wide cluster and attaches part "
+              "of it to the tight one — it favours clusters of similar "
+              "diameter. Ward pushes towards equal-variance clusters and also "
+              "splits the wide one. Group Average lands in between and often "
+              "keeps both clusters whole."),
+    ),
+    "inversion": dict(
+        title="Centroid inversion — a non-monotone dendrogram",
+        short="5 · Inversion",
+        tile_desc="Centroid method",
+        method="centroid",
+        k=2,
+        n_true=3,
+        note=("What to look for: with Centroid, the last merge happens at a "
+              "smaller height than the one before it, so the dendrogram is "
+              "non-monotone and there is no clean horizontal cut at K = 2. "
+              "The other four methods do not invert."),
+    ),
+}
+
+# Slide 12 / lecture-demo example: three tight pairs L, R, T. After the
+# three pairs form, merging R with T moves that centroid toward L, so
+# d(L, R∪T) is smaller than d(R, T).
+INVERSION_POINTS = np.array([
+    [0.0, 0.0],
+    [0.2, 0.0],
+    [8.0, 0.0],
+    [8.2, 0.0],
+    [4.3, 6.0],
+    [4.5, 6.0],
+], dtype=float)
+INVERSION_LABELS = np.array([0, 0, 1, 1, 2, 2], dtype=int)
+
+
+def preset_note(preset_id: str, variant: str | None = None) -> str:
+    if not preset_id or preset_id == "custom" or preset_id not in PRESET_META:
+        return ""
+    meta = PRESET_META[preset_id]
+    if preset_id == "shape" and variant == "moons":
+        return meta["note_moons"]
+    return meta["note"]
+
+
+def _disk(rng, center, n, radius):
+    theta = rng.uniform(0, 2 * np.pi, n)
+    r = radius * np.sqrt(rng.uniform(0, 1, n))
+    return np.column_stack([center[0] + r * np.cos(theta),
+                            center[1] + r * np.sin(theta)])
+
+
+def _ellipse(rng, center, n, rx, ry):
+    theta = rng.uniform(0, 2 * np.pi, n)
+    r = np.sqrt(rng.uniform(0, 1, n))
+    return np.column_stack([center[0] + rx * r * np.cos(theta),
+                            center[1] + ry * r * np.sin(theta)])
+
+
+def _preset_chaining():
+    """Two blobs joined by a thin bridge; a modest neck inside the right
+    blob is weaker than the bridge, so MIN's K = 2 cut breaks the right
+    blob instead of cutting at the original gap."""
+    rng = np.random.default_rng(8)
+    left = _disk(rng, (-2.55, 0.0), 26, 0.72)
+    right = _ellipse(rng, (2.15, 0.0), 40, 1.85, 0.80)
+    neck = ((right[:, 0] > 2.20) & (right[:, 0] < 2.62)
+            & (np.abs(right[:, 1]) < 0.28))
+    right = right[~neck]
+    xs = np.linspace(-1.75, 0.25, 9)
+    bridge = np.column_stack([xs, rng.normal(0, 0.045, 9)])
+    X = np.vstack([left, right, bridge])
+    # Ground truth is the left/right split (x = 0.2 sits in the gap), so
+    # the on-screen ARI matches what the picture shows.
+    y = (X[:, 0] >= 0.2).astype(int)
+    core = np.arange(len(X)) < (len(left) + len(right))
+    return X, y, core, dict(seed=8, shape="blobs", spread=0.0, outlier_pct=0.0)
+
+
+def _preset_outliers():
+    """Two compact blobs plus two far-away points."""
+    rng = np.random.default_rng(0)
+    n_each, sep, std, far = 22, 2.8, 0.22, 5.5
+    a = rng.normal([-sep, 0.0], std, size=(n_each, 2))
+    b = rng.normal([sep, 0.0], std, size=(n_each, 2))
+    base = np.array([[0.0, far], [-far * 0.7, far * 0.85]])
+    outs = base + rng.normal(0, 0.12, size=base.shape)
+    X = np.vstack([a, b, outs])
+    y = np.concatenate([np.zeros(n_each, int), np.ones(n_each, int),
+                        np.full(len(outs), OUTLIER_LABEL)])
+    core = y >= 0
+    return X, y, core, dict(seed=0, shape="blobs", spread=std,
+                            outlier_pct=round(100.0 * len(outs) / len(X), 1))
+
+
+def _preset_shape_elongated():
+    """Two long, parallel, close strands."""
+    rng = np.random.default_rng(0)
+    n_each, length, gap, noise = 24, 7.0, 1.15, 0.08
+    t = np.linspace(-length / 2, length / 2, n_each)
+    a = np.column_stack([np.full(n_each, -gap / 2) + rng.normal(0, noise, n_each),
+                         t + rng.normal(0, noise, n_each)])
+    b = np.column_stack([np.full(n_each, +gap / 2) + rng.normal(0, noise, n_each),
+                         t + rng.normal(0, noise, n_each)])
+    X = np.vstack([a, b])
+    y = np.concatenate([np.zeros(n_each, int), np.ones(n_each, int)])
+    return X, y, np.ones(len(X), bool), dict(seed=0, shape="aniso",
+                                             spread=noise, outlier_pct=0.0)
+
+
+def _preset_shape_moons():
+    X, y = make_moons(n_samples=50, noise=0.04, random_state=0)
+    X = X * 4.0
+    return X, y.astype(int), np.ones(len(X), bool), dict(
+        seed=0, shape="moons", spread=0.04, outlier_pct=0.0)
+
+
+def _preset_spread():
+    """A small tight clump sitting just outside a large, wide disk."""
+    rng = np.random.default_rng(7)
+    n_small, n_large, cx, R, ss = 12, 50, -2.2, 1.5, 0.18
+    small = rng.normal([cx, 0.0], ss, size=(n_small, 2))
+    theta = rng.uniform(0, 2 * np.pi, n_large)
+    r = np.sqrt(rng.uniform(0, 1, n_large)) * R
+    large = np.column_stack([r * np.cos(theta), r * np.sin(theta)])
+    X = np.vstack([small, large])
+    y = np.concatenate([np.zeros(n_small, int), np.ones(n_large, int)])
+    return X, y, np.ones(len(X), bool), dict(seed=7, shape="blobs",
+                                             spread=0.8, outlier_pct=0.0)
+
+
+def _preset_inversion():
+    X = INVERSION_POINTS.copy()
+    y = INVERSION_LABELS.copy()
+    return X, y, np.ones(len(X), bool), dict(seed=0, shape="blobs",
+                                             spread=0.0, outlier_pct=0.0)
+
+
+_PRESET_BUILDERS = {
+    "chaining": _preset_chaining,
+    "outliers": _preset_outliers,
+    "spread": _preset_spread,
+    "inversion": _preset_inversion,
+}
+
+
+def generate_preset(preset_id: str, variant: str | None = None):
+    """Return (X, y, meta) for a prepared teaching example.
+
+    y uses OUTLIER_LABEL (-1) for the far points in the outliers preset.
+    meta['core'] is a boolean mask of the 'true cluster' points (it drops
+    the bridge in chaining and the outliers in the outliers preset) so
+    ARI can be scored on the claim the preset is making.
+    """
+    if preset_id not in PRESET_IDS:
+        raise ValueError(f"unknown preset {preset_id}")
+    variant = "elongated" if variant not in SHAPE_VARIANTS else variant
+    if preset_id == "shape":
+        X, y, core, extra = (_preset_shape_moons() if variant == "moons"
+                             else _preset_shape_elongated())
+    else:
+        variant = None
+        X, y, core, extra = _PRESET_BUILDERS[preset_id]()
+    # Nudge any exact origin so cosine distance stays defined, as in
+    # generate_data, without changing the geometry in any visible way.
+    X = np.asarray(X, float).copy()
+    y = np.asarray(y, int)
+    meta = dict(PRESET_META[preset_id])
+    meta.update(extra)
+    meta["id"] = preset_id
+    meta["variant"] = variant
+    meta["core"] = np.asarray(core, bool)
+    meta["note"] = preset_note(preset_id, variant)
+    if preset_id == "shape" and variant == "moons":
+        meta["title"] = "Shape — two moons"
+    return X, y, meta
+
+
+# ---------------------------------------------------------------------------
 # Linkage
 # ---------------------------------------------------------------------------
 def compute_linkage(X: np.ndarray, method: str, metric: str) -> np.ndarray:

@@ -34,11 +34,23 @@ Tip for class: the layout fits a 1920×1080 screen. On a lower-resolution projec
 
 ## How to use it
 
-1. Adjust the data controls (number of points, true clusters, shape, spread, outliers, seed) and press **Generate data**.
+1. Either click a **Prepared example** tile (see below) or adjust the data controls and press **Generate data**.
 2. Pick a linkage (MIN, MAX, Group Average, Centroid, or Ward) and a point metric. Centroid and Ward always use Euclidean distance.
 3. Press **▶ Run** (or **Run all 5**). In **Animate** mode the tree grows step by step; drag the replay slider or use Play / Pause / step.
 4. Move **K** to cut the dendrogram live. **ARI** scores the cut against the true labels.
 5. Optional tools: measure the distance between two points, compute the similarity matrix, or export a comparison grid of all five methods (PNG + PDF download).
+
+## Prepared examples
+
+Five fixed setups, each with a short on-screen **What to look for** note. Clicking a tile loads the data, sets the suggested K and linkage, and clears the cache. Press **▶ Run** or **Run all 5** after loading one. **Custom** (or pressing **Generate data**) goes back to ordinary random data.
+
+| Tile | Suggested method and K | What it shows |
+|---|---|---|
+| 1 · Chaining | MIN, K = 2 | Two blobs joined by a thin bridge. MIN follows the bridge and fuses the blobs; MAX, Group Average and Ward split them correctly. |
+| 2 · Outliers | MAX, K = 2 | Two compact clusters plus far-away points. At K = 2, MAX isolates an outlier; try K = 3. Group Average and Ward are more robust. |
+| 3 · Shape | MIN, K = 2 | Two long, parallel clusters (or **Two moons**). MIN keeps each shape whole; the other methods cut across them. |
+| 4 · Spread & size | MAX, K = 2 | A large, wide cluster next to a small, tight one. MAX (and often Ward) break the wide cluster; Group Average usually keeps both whole. |
+| 5 · Inversion | Centroid, K = 2 | The lecture's six-point example. Centroid's last merge sits lower than the previous one, so the dendrogram is non-monotone and there is no clean horizontal cut at K = 2. |
 
 ## License
 
