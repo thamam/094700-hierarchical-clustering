@@ -8,7 +8,7 @@ This lecture folder has two parts. Run each from its own directory.
 
 ## `demo/` — walkthrough script
 
-A Python script that follows the lecture slides in order: a from-scratch agglomerative implementation, the worked examples from the slides (MIN, MAX, Group Average, Centroid, Ward), checks against `scipy` and `sklearn`, and figures written to `demo/lec3_figures/` (`make run` generates them).
+A Python script that follows the lecture slides in order: a from-scratch agglomerative implementation, the worked examples from the slides (MIN, MAX, Group Average, Centroid, Ward), checks against `scipy` and `sklearn`, figures written to `demo/lec3_figures/` (`make run` generates them), and a short silhouette-coefficient add-on (textbook cluster validity, not on the slides).
 
 ```bash
 cd lec03_hierarchical_clustering/demo
@@ -20,7 +20,7 @@ See [`demo/README.md`](demo/README.md) for the slide-by-slide topic map and extr
 
 ## `clustering_gui/` — interactive browser app
 
-A Plotly Dash app for live use in class: generate a 2-D dataset, pick a cluster distance, and watch the scatter plot and the dendrogram grow merge by merge. Built for a projector (large type, high contrast, colorblind-safe colors).
+A Plotly Dash app for live use in class: generate a 2-D dataset, pick a cluster distance, and watch the scatter plot and the dendrogram grow merge by merge. Cut the tree at any K and score the cut with ARI and the silhouette coefficient. Built for a projector (large type, high contrast, colorblind-safe colors).
 
 ```bash
 cd lec03_hierarchical_clustering/clustering_gui

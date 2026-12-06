@@ -40,6 +40,11 @@ from scipy.spatial import ConvexHull
 from scipy.spatial.distance import pdist, squareform
 from sklearn.cluster import AgglomerativeClustering, KMeans
 from sklearn.datasets import make_blobs
+from sklearn.metrics import (
+    adjusted_rand_score,
+    silhouette_samples as sk_sil_samples,
+    silhouette_score as sk_sil_score,
+)
 
 # ---------------------------------------------------------------------------
 # Global setup
@@ -52,6 +57,9 @@ np.random.seed(SEED)
 SLIDE_ORANGE = "#E87722"
 CLUSTER_COLORS = ["#1f77b4", "#d62728", "#2ca02c", "#9467bd",
                   "#8c564b", "#e377c2", "#17becf", "#7f7f7f"]
+# Okabe–Ito (colorblind-safe); used by the silhouette figures.
+OKABE_ITO = ["#0072B2", "#E69F00", "#009E73", "#CC79A7", "#56B4E9",
+             "#D55E00", "#000000"]
 
 # ---------------------------------------------------------------------------
 # Lecture data
@@ -699,6 +707,78 @@ def outlines_from_Z(ax, X, Z, n, labels, max_steps=None, color=SLIDE_ORANGE,
                     clip_on=False)
     ax.margins(0.16)
     ax.autoscale_view()
+
+
+
+# ---------------------------------------------------------------------------
+# Silhouette coefficient (Tan, Steinbach & Kumar) — not on the Lecture 3
+# slides; it is the textbook cluster-validity measure used to judge a cut.
+# ---------------------------------------------------------------------------
+def silhouette_samples_textbook(X, labels, metric="euclidean"):
+    """Per-point sᵢ, or None if undefined (K = 1 or K = n).
+
+    aᵢ = mean distance from i to the other points in its own cluster
+    bᵢ = min over other clusters C of (mean distance from i to points in C)
+    sᵢ = (bᵢ − aᵢ) / max(aᵢ, bᵢ)
+    A singleton has sᵢ = 0, as in sklearn.
+    """
+    X = np.asarray(X, float)
+    labels = np.asarray(labels)
+    n = len(labels)
+    k = len(np.unique(labels))
+    if n < 3 or not (2 <= k <= n - 1):
+        return None
+    D = squareform(pdist(X, metric=metric))
+    members = {c: np.flatnonzero(labels == c) for c in np.unique(labels)}
+    s = np.zeros(n)
+    for i in range(n):
+        own = members[labels[i]]
+        if len(own) == 1:
+            s[i] = 0.0
+            continue
+        a = float(D[i, own[own != i]].mean())
+        b = min(float(D[i, members[c]].mean())
+                for c in members if c != labels[i])
+        denom = max(a, b)
+        s[i] = 0.0 if denom == 0.0 else (b - a) / denom
+    return s
+
+
+def silhouette_score_textbook(X, labels, metric="euclidean"):
+    s = silhouette_samples_textbook(X, labels, metric)
+    return None if s is None else float(np.mean(s))
+
+
+def plot_silhouette_bars(ax, samples, labels, palette, title=""):
+    """Classic sideways silhouette bars, grouped by cluster."""
+    samples = np.asarray(samples, float)
+    labels = np.asarray(labels)
+    y = 0
+    ticks, ticklabels = [], []
+    gap = 1.6
+    for j, c in enumerate(np.unique(labels)):
+        idx = np.flatnonzero(labels == c)
+        idx = idx[np.argsort(-samples[idx], kind="stable")]
+        color = palette[j % len(palette)]
+        ax.barh(np.arange(y, y + len(idx)), samples[idx],
+                height=0.9, color=color, edgecolor="none", zorder=3)
+        mid = y + (len(idx) - 1) / 2
+        ticks.append(mid)
+        ticklabels.append(f"cluster {j + 1}\n$\\bar s$ = {samples[idx].mean():+.2f}")
+        y += len(idx) + gap
+    mean_s = float(np.mean(samples))
+    ax.axvline(mean_s, color="k", ls="--", lw=1.5, zorder=4,
+               label=f"mean $s$ = {mean_s:+.3f}")
+    ax.set_xlim(min(-0.15, float(samples.min()) - 0.05), 1.05)
+    ax.set_ylim(-0.8, y - gap + 0.8)
+    ax.set_yticks(ticks)
+    ax.set_yticklabels(ticklabels, fontsize=9)
+    ax.set_xlabel(r"$s_i$  (closer to +1 is a better fit)")
+    ax.axvline(0, color="#888", lw=0.8, zorder=2)
+    ax.grid(True, axis="x", alpha=0.3)
+    if title:
+        ax.set_title(title)
+    ax.legend(loc="lower right", fontsize=8, framealpha=0.9)
 
 
 # Figure-output path: next to this script, unless --outdir is given.
@@ -1648,6 +1728,183 @@ def section_16_library_summary():
     return True
 
 
+
+def section_17_silhouette(outdir: Path, show: bool):
+    banner("The silhouette coefficient — judging a cut",
+           "textbook cluster validity (Tan, Steinbach & Kumar); not on the slides")
+    print("""
+  Lecture 3 shows how to *cut* the dendrogram at a chosen K, but does
+  not give a numeric score for that cut.  A standard textbook measure
+  for that job is the silhouette coefficient (Tan, Steinbach & Kumar).
+
+  For each point i:
+      aᵢ  =  mean distance to the other points in its own cluster
+             (how tight the cluster is around i)
+      bᵢ  =  smallest, over the other clusters, of the mean distance
+             from i to the points of that cluster
+             (how far i is from the nearest other cluster)
+      sᵢ  =  (bᵢ − aᵢ) / max(aᵢ, bᵢ)
+
+  sᵢ is near +1 when i sits in a tight cluster far from the others,
+  near 0 when it sits on a boundary, and negative when it is closer
+  to another cluster than to its own.  A singleton has sᵢ = 0
+  (sklearn's convention).  The overall score s is the mean of the sᵢ.
+  It is undefined for K = 1 (no bᵢ) and for K = n (no aᵢ).
+
+  Distances use the same point metric as the clustering (Euclidean
+  in the figures below).
+""")
+    # --- Well-separated blobs: silhouette should peak at the true K -----
+    X, y = make_blobs(n_samples=150, centers=3, cluster_std=0.55,
+                      random_state=SEED, center_box=(-6, 6))
+    methods = ("single", "complete", "average", "ward")
+    method_names = {"single": "MIN", "complete": "MAX",
+                    "average": "Group Average", "ward": "Ward"}
+    # Check the textbook implementation against sklearn on this data.
+    Z_w = linkage(X, method="ward")
+    lab3 = fcluster(Z_w, t=3, criterion="maxclust")
+    ours = silhouette_samples_textbook(X, lab3)
+    ref = sk_sil_samples(X, lab3, metric="euclidean")
+    ok = ours is not None and np.allclose(ours, ref, atol=1e-10)
+    print(f"  Textbook sᵢ vs sklearn, Ward K=3 on 3 blobs: "
+          f"{'match' if ok else 'MISMATCH'}"
+          f"  (s = {float(np.mean(ours)):.3f})")
+    if not ok:
+        return False
+
+    print("  Silhouette vs K (3 well-separated blobs, Euclidean):")
+    print(f"    {'K':>3}  " + "  ".join(f"{method_names[m]:>14}" for m in methods))
+    scores = {m: [] for m in methods}
+    ks = list(range(2, 9))
+    for k in ks:
+        row = f"    {k:3d}  "
+        for m in methods:
+            Z = linkage(X, method=m)
+            lab = fcluster(Z, t=k, criterion="maxclust")
+            s = silhouette_score_textbook(X, lab)
+            scores[m].append(s)
+            row += f"{s:14.3f}  "
+        print(row)
+    print("  The score peaks at K = 3 for every method — the true number")
+    print("  of blobs.  That is the usual (and intended) use of silhouette:")
+    print("  scan K and pick the cut with the largest s.")
+
+    # fig14: scatter + classic bars at the natural K
+    palette = OKABE_ITO
+    # Remap fcluster labels 1..K to 0..K-1 in size order for stable colours
+    order = np.argsort([-np.sum(lab3 == c) for c in np.unique(lab3)])
+    remap = {int(np.unique(lab3)[i]): j for j, i in enumerate(order)}
+    lab_plot = np.array([remap[int(c)] for c in lab3])
+    colors = [palette[c] for c in lab_plot]
+    fig, axes = plt.subplots(1, 2, figsize=(12.6, 5.4),
+                             gridspec_kw={"width_ratios": [1.0, 1.15]})
+    axes[0].scatter(X[:, 0], X[:, 1], s=36, c=colors,
+                    edgecolors="k", linewidths=0.3, zorder=3)
+    axes[0].set_title("3 blobs, Ward, K = 3")
+    axes[0].set_aspect("equal", adjustable="box")
+    axes[0].grid(True, alpha=0.3)
+    mean_s = float(np.mean(ours))
+    plot_silhouette_bars(axes[1], ours, lab_plot, palette,
+                         title=f"Silhouette plot   $s$ = {mean_s:.3f}")
+    fig.suptitle("Silhouette coefficient — a well-separated 3-blob cut",
+                 fontsize=13)
+    ALL_SAVED.append(save_fig(fig, outdir, "fig14_silhouette_plot.png"))
+    maybe_show(show)
+
+    # fig15: s vs K, plus three silhouette plots for Ward at K = 2, 3, 4
+    fig = plt.figure(figsize=(12.8, 8.2))
+    gs = fig.add_gridspec(2, 3, height_ratios=[1.05, 1.15], hspace=0.38, wspace=0.32)
+    ax = fig.add_subplot(gs[0, :])
+    markers = {"single": "o", "complete": "s", "average": "D", "ward": "^"}
+    for m in methods:
+        ax.plot(ks, scores[m], marker=markers[m], lw=2, ms=8,
+                color=palette[methods.index(m)], label=method_names[m])
+    ax.axvline(3, color="#888", ls=":", lw=1.2)
+    ax.set_xticks(ks)
+    ax.set_xlabel("K  (number of clusters in the cut)")
+    ax.set_ylabel("mean silhouette  $s$")
+    ax.set_title("Silhouette vs K — peak at the true number of blobs")
+    ax.grid(True, alpha=0.3)
+    ax.legend(fontsize=9, loc="upper right")
+    ax.set_ylim(0.15, 0.85)
+    for col, k in enumerate((2, 3, 4)):
+        axb = fig.add_subplot(gs[1, col])
+        labk = fcluster(Z_w, t=k, criterion="maxclust")
+        sk = silhouette_samples_textbook(X, labk)
+        # colour by cluster id (0..K-1)
+        ids = np.unique(labk)
+        remap = {int(c): i for i, c in enumerate(ids)}
+        labp = np.array([remap[int(c)] for c in labk])
+        plot_silhouette_bars(axb, sk, labp, palette,
+                             title=f"Ward, K = {k}   $s$ = {float(np.mean(sk)):.3f}")
+    fig.suptitle("Choosing K with the silhouette coefficient", fontsize=13)
+    ALL_SAVED.append(save_fig(fig, outdir, "fig15_silhouette_vs_K.png"))
+    maybe_show(show)
+
+    # fig16: two long, parallel strands (evenly spaced, small noise),
+    # the same "shape" idea as the lecture / GUI preset.  Nearest
+    # neighbours run along each strand, so MIN recovers both shapes.
+    rng = np.random.default_rng(0)
+    n, length, gap, noise = 24, 7.0, 1.15, 0.08
+    t = np.linspace(-length / 2, length / 2, n)
+    A = np.column_stack([np.full(n, -gap / 2) + rng.normal(0, noise, n),
+                         t + rng.normal(0, noise, n)])
+    B = np.column_stack([np.full(n, +gap / 2) + rng.normal(0, noise, n),
+                         t + rng.normal(0, noise, n)])
+    Xe = np.vstack([A, B])
+    ye = np.array([0] * n + [1] * n)
+    print("""
+  A caveat, on two long, parallel clusters (the 'shape' idea from the
+  lecture).  MIN walks along each strand and recovers both shapes
+  (ARI = 1).  MAX cuts straight across, because it favours compact
+  groups (ARI near 0).  Silhouette, which rewards tight, separated
+  clusters, gives MAX the *higher* score — it disagrees with the
+  geometrically correct cut.  Use silhouette to compare compact
+  partitions; do not treat it as a universal 'truth' score.
+""")
+    print("  Elongated pair, K = 2:")
+    fig, axes = plt.subplots(2, 2, figsize=(12.4, 8.4),
+                             gridspec_kw={"width_ratios": [1.0, 1.2],
+                                          "wspace": 0.32, "hspace": 0.32})
+    caveat_ok = True
+    for row, method in enumerate(("single", "complete")):
+        Z = linkage(Xe, method=method)
+        lab = fcluster(Z, t=2, criterion="maxclust")
+        s = silhouette_score_textbook(Xe, lab)
+        ari = float(adjusted_rand_score(ye, lab))
+        ids = np.unique(lab)
+        remap = {int(c): i for i, c in enumerate(ids)}
+        labp = np.array([remap[int(c)] for c in lab])
+        colors = [palette[c] for c in labp]
+        axes[row, 0].scatter(Xe[:, 0], Xe[:, 1], s=36, c=colors,
+                             edgecolors="k", linewidths=0.3, zorder=3)
+        axes[row, 0].set_aspect("equal", adjustable="box")
+        axes[row, 0].set_xlim(-3.2, 3.2)
+        axes[row, 0].set_ylim(-4.2, 4.2)
+        axes[row, 0].grid(True, alpha=0.3)
+        axes[row, 0].set_title(f"{method_names[method]}, K = 2   "
+                               f"ARI = {ari:+.2f}   $s$ = {s:.3f}")
+        samples = silhouette_samples_textbook(Xe, lab)
+        plot_silhouette_bars(axes[row, 1], samples, labp, palette,
+                             title=f"{method_names[method]} silhouette")
+        print(f"    {method_names[method]:>14}:  s = {s:.3f}   ARI = {ari:+.3f}")
+        if method == "single" and ari < 0.99:
+            caveat_ok = False
+        if method == "complete" and s <= silhouette_score_textbook(
+                Xe, fcluster(linkage(Xe, "single"), t=2, criterion="maxclust")):
+            caveat_ok = False
+    fig.suptitle("Silhouette favours compact clusters — it can disagree with shape",
+                 fontsize=13)
+    ALL_SAVED.append(save_fig(fig, outdir, "fig16_silhouette_vs_shape.png"))
+    maybe_show(show)
+    if not caveat_ok:
+        print("  WARNING: the elongated-pair example did not show the expected pattern.")
+        return False
+    print("  MIN recovers the two long clusters (ARI = 1) but has the lower")
+    print("  silhouette; MAX cuts across them and scores higher on s.")
+    return True
+
+
 def main():
     global OUTDIR, SHOW
     parser = argparse.ArgumentParser(
@@ -1688,6 +1945,7 @@ def main():
     results["14 time and space complexity"] = section_14_complexity()
     results["15 summary / merges are final"] = section_15_summary_and_finality(OUTDIR, SHOW)
     results["16 library comparison"] = section_16_library_summary()
+    results["17 silhouette coefficient"] = section_17_silhouette(OUTDIR, SHOW)
 
     print("\n" + "=" * 74)
     print("  Results")

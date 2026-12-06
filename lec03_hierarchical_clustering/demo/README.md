@@ -61,8 +61,11 @@ You can also run the script directly once the venv exists:
 | 13 | Side-by-side nesting of MIN, MAX, average, and Ward on the same 6 points |
 | 14 | Time and space complexity of the naive algorithm, O(n²) / O(n³) |
 | 15 | Cutting the dendrogram into *K* clusters; benefits and shortcomings (merges are final) |
+| — | Silhouette coefficient (textbook cluster validity, Tan, Steinbach & Kumar; not on the Lecture 3 slides): per-point plot, *s* vs *K*, and a shape example where silhouette disagrees with a correct elongated cut |
 
 Divisive clustering is defined on slide 2 but no specific algorithm is taught.
 The script includes a short, clearly labelled illustration only, not a lecture
 method. The 6-point example is given as a proximity matrix; Ward’s 2-D picture
 uses a classical MDS embedding of that matrix.
+
+The silhouette add-on writes `fig14_silhouette_plot.png`, `fig15_silhouette_vs_K.png` and `fig16_silhouette_vs_shape.png` into `lec3_figures/` alongside the lecture figures.
