@@ -345,6 +345,91 @@ def placeholder_figure(text, title=""):
     return fig
 
 
+def silhouette_caption(X, labels, metric, kind="K", k=None) -> str:
+    """Projector-friendly one-line score, or a short 'undefined' message."""
+    labels = np.asarray(labels)
+    n_cl = len(np.unique(labels))
+    score = hc.silhouette_score(X, labels, metric)
+    if score is None:
+        if kind == "K":
+            tag = "K = 1" if n_cl <= 1 else "K = n"
+            return f"silhouette: undefined ({tag})"
+        tag = "1 cluster" if n_cl <= 1 else "every point is its own cluster"
+        return f"silhouette: undefined ({tag})"
+    if kind == "K":
+        return f"silhouette (K = {int(k)}) = {score:.3f}"
+    return f"silhouette ({n_cl} clusters) = {score:.3f}"
+
+
+def silhouette_figure(X, labels, color_idx, metric, title):
+    """Classic sideways silhouette bars, coloured like the scatter plot.
+
+    Points are grouped by cluster and sorted by sᵢ (largest at the top of
+    each group).  A dashed line marks the mean s.  Undefined cuts show a
+    short message instead of a chart.
+    """
+    labels = np.asarray(labels)
+    color_idx = np.asarray(color_idx)
+    samples = hc.silhouette_samples(X, labels, metric)
+    if samples is None:
+        n_cl = len(np.unique(labels)) if len(labels) else 0
+        if n_cl <= 1:
+            msg = "undefined when K = 1<br>no neighbouring cluster, so bᵢ is missing"
+        else:
+            msg = "undefined when K = n<br>every point is a singleton, so aᵢ is missing"
+        return placeholder_figure(msg, "Silhouette")
+    # Cluster order: first by displayed colour, then by label, so the bars
+    # line up with the colours on the scatter plot.
+    clusters = []
+    seen = set()
+    for c, col in sorted(zip(labels, color_idx), key=lambda t: (t[1] < 0, t[1], t[0])):
+        if c not in seen:
+            clusters.append(c)
+            seen.add(c)
+    ys, widths, colors, hovers, tick_y, tick_t = [], [], [], [], [], []
+    y = 0
+    gap = 1.5
+    for c in clusters:
+        idx = np.flatnonzero(labels == c)
+        idx = idx[np.argsort(-samples[idx], kind="stable")]
+        start = y
+        col = color_idx[idx[0]]
+        hexcol = hc.SINGLETON_GRAY if col < 0 else hc.PALETTE[int(col) % len(hc.PALETTE)]
+        mean_c = float(samples[idx].mean())
+        for j, i in enumerate(idx):
+            ys.append(y)
+            widths.append(float(samples[i]))
+            colors.append(hexcol)
+            hovers.append(f"point {int(i)}  ·  cluster {c}  ·  sᵢ = {samples[i]:+.3f}")
+            y += 1
+        tick_y.append((start + y - 1) / 2)
+        tick_t.append(f"cluster {len(tick_t) + 1}   s̄ = {mean_c:+.2f}   (n = {len(idx)})")
+        y += gap
+    mean_s = float(np.mean(samples))
+    fig = go.Figure()
+    fig.add_trace(go.Bar(
+        x=widths, y=ys, orientation="h", width=0.9,
+        marker=dict(color=colors, line=dict(width=0)),
+        hovertext=hovers, hoverinfo="text"))
+    fig.add_vline(x=mean_s, line=dict(color="#111", width=3, dash="dash"))
+    fig.add_annotation(
+        x=mean_s, y=1.0, xref="x", yref="paper",
+        text=f"s̄ = {mean_s:+.3f}", showarrow=False,
+        font=dict(size=20, color="#111"), bgcolor="rgba(255,255,255,0.9)",
+        xanchor="left" if mean_s <= 0.7 else "right", xshift=8 if mean_s <= 0.7 else -8,
+        yanchor="bottom")
+    base_layout(fig, title)
+    xmin = min(-0.15, min(widths) - 0.08)
+    fig.update_xaxes(range=[xmin, 1.08], title_text="sᵢ   (closer to +1 is a better fit)",
+                     dtick=0.25, gridcolor="#ddd", zeroline=True,
+                     zerolinecolor="#888", zerolinewidth=1, title_font=dict(size=16))
+    fig.update_yaxes(tickmode="array", tickvals=tick_y, ticktext=tick_t,
+                     range=[-0.8, y - gap + 0.4], showgrid=False,
+                     zeroline=False, automargin=True, tickfont=dict(size=16))
+    fig.update_layout(margin=dict(l=200, r=24, t=56, b=48), bargap=0)
+    return fig
+
+
 def build_view(data, cache, method, metric, mode, step, k, show_truth,
                measure=None):
     """Pure function used by the render callback (and by the tests)."""
@@ -352,7 +437,7 @@ def build_view(data, cache, method, metric, mode, step, k, show_truth,
     if got is None:
         sc = placeholder_figure("Generate data to begin", "Data")
         dd = placeholder_figure("Generate data to begin", "Dendrogram")
-        return sc, dd, "Generate data to begin.", "ARI: –"
+        return sc, dd, "Generate data to begin.", "ARI: –", "silhouette: –", placeholder_figure("Generate data to begin", "Silhouette")
     X, y = got
     n = len(X)
     k = int(min(max(int(k or 1), 1), n))
@@ -368,7 +453,7 @@ def build_view(data, cache, method, metric, mode, step, k, show_truth,
                            uirev=data["stamp"], measure=measure)
         dd = placeholder_figure(f"{name}<br>not run yet: press  ▶ Run",
                                 "Dendrogram")
-        return sc, dd, f"{name}: not run yet. Press Run.", "ARI: –"
+        return sc, dd, f"{name}: not run yet. Press Run.", "ARI: –", "silhouette: –", placeholder_figure(f"{name}<br>not run yet: press  ▶ Run", "Silhouette")
     if mode == "final":
         lab = hc.color_labels(Z, n, k, y)   # colours matched to true clusters
         sc = scatter_figure(X, y, lab, show_truth, f"{name} · K = {k}",
@@ -386,7 +471,10 @@ def build_view(data, cache, method, metric, mode, step, k, show_truth,
                            "(K taken by merge order)")
             else:
                 status += "\nInversion: heights are not monotone"
-        return sc, dd, status, f"ARI (K = {k}) = {score:.3f}"
+        sil_txt = silhouette_caption(X, lab, em, kind="K", k=k)
+        sil_fig = silhouette_figure(X, lab, lab, em,
+                                    f"Silhouette · {name} · K = {k}")
+        return sc, dd, status, f"ARI (K = {k}) = {score:.3f}", sil_txt, sil_fig
     # animate
     step = int(min(max(int(step or 0), 0), n - 1))
     colors = hc.stable_colors(Z, n, step)
@@ -409,7 +497,10 @@ def build_view(data, cache, method, metric, mode, step, k, show_truth,
         dname = "ΔSSE" if method == "ward" else "distance"
         status = (f"merge {step} / {n - 1}, {dname} = {hd[step - 1]:.3g}  ·  "
                   f"joined clusters of size {len(A)} + {len(B)}")
-    return sc, dd, status, f"ARI ({n - step} clusters) = {score:.3f}"
+    sil_txt = silhouette_caption(X, owner, em, kind="clusters")
+    sil_fig = silhouette_figure(X, owner, colors, em,
+                                f"Silhouette · {name} · {n - step} clusters")
+    return sc, dd, status, f"ARI ({n - step} clusters) = {score:.3f}", sil_txt, sil_fig
 
 
 def do_export(data, cache, metric, k):
@@ -762,7 +853,10 @@ def build_layout():
         dcc.Checklist(id="truth", value=[], className="radio-big",
                       options=[{"label": " Show true labels (marker shape)",
                                 "value": "on"}]),
-        html.Div("ARI: –", id="ari", className="ari"),
+        html.Div([
+            html.Div("ARI: –", id="ari", className="ari"),
+            html.Div("silhouette: –", id="sil", className="sil"),
+        ], className="scores"),
         html.Button("⤓ Export all 5", id="btn-export", className="btn btn-dark"),
     ], className="k-bar")
     tools_bar = html.Div([
@@ -786,7 +880,8 @@ def build_layout():
         dcc.RadioItems(id="right-view", value="dendro", inline=True,
                        className="radio-big",
                        options=[{"label": "Dendrogram", "value": "dendro"},
-                                {"label": "Similarity matrix", "value": "matrix"}]),
+                                {"label": "Similarity matrix", "value": "matrix"},
+                                {"label": "Silhouette", "value": "sil"}]),
     ], className="bar-group view-bar")
     matrix_bar = html.Div([
         html.Div([
@@ -842,6 +937,16 @@ def build_layout():
                                   config={"displaylogo": False}),
                         matrix_bar,
                         dcc.Graph(id="matrix-graph", className="graph fill",
+                                  config={"displaylogo": False, "responsive": True},
+                                  style={"display": "none"}),
+                        html.Div([
+                            html.Div([
+                                html.Span("Silhouette", className="f-name"),
+                                html.Span(hc.SILHOUETTE_FORMULA[0], className="f-math"),
+                                html.Span(hc.SILHOUETTE_FORMULA[1], className="f-words"),
+                            ], className="formula-bar sil-formula"),
+                        ], id="sil-bar", className="sil-bar", style={"display": "none"}),
+                        dcc.Graph(id="sil-graph", className="graph fill",
                                   config={"displaylogo": False, "responsive": True},
                                   style={"display": "none"}),
                     ], className="right-cell"),
@@ -1052,6 +1157,7 @@ def timer(playing, speed):
     Output("scatter", "figure"), Output("dendro", "figure"),
     Output("status", "children"), Output("ari", "children"),
     Output("badges", "children"), Output("btn-run", "children"),
+    Output("sil", "children"), Output("sil-graph", "figure"),
     Input("data", "data"), Input("cache", "data"), Input("linkage", "value"),
     Input("metric", "value"), Input("mode", "value"), Input("step", "data"),
     Input("k", "value"), Input("truth", "value"),
@@ -1061,8 +1167,9 @@ def render(data, cache, method, metric, mode, step, k, truth,
            measure_on=None, pair=None, center_mode="auto", anchors=None):
     method, metric = sanitize_method(method), sanitize_metric(metric)
     meas = measure_spec(data, pair, measure_on, metric)
-    sc, dd, status, ari_txt = build_view(data, cache, method, metric, mode,
-                                         step, k, "on" in (truth or []), meas)
+    sc, dd, status, ari_txt, sil_txt, sil_fig = build_view(
+        data, cache, method, metric, mode, step, k,
+        "on" in (truth or []), meas)
     if center_mode == "manual" and anchors:
         add_anchors(sc, anchors)
     badges = [html.Span("cached:", className="badge-label")]
@@ -1080,7 +1187,7 @@ def render(data, cache, method, metric, mode, step, k, truth,
                    if ok else f"{hc.LINKAGE_LABEL[m]} · {em}: not run yet")))
     run_label = ("↻ Rerun" if hc.cache_key(method, metric) in (cache or {})
                  else "▶ Run")
-    return sc, dd, status, ari_txt, badges, run_label
+    return sc, dd, status, ari_txt, badges, run_label, sil_txt, sil_fig
 
 
 # ---------------------------------------------------------------------------
@@ -1154,10 +1261,16 @@ def compute_matrix(_n, metric, data):
 
 
 @app.callback(Output("dendro", "style"), Output("matrix-graph", "style"),
-              Output("matrix-bar", "style"), Input("right-view", "value"))
+              Output("matrix-bar", "style"),
+              Output("sil-graph", "style"), Output("sil-bar", "style"),
+              Input("right-view", "value"))
 def right_panel(view):
     hide, show = {"display": "none"}, {}
-    return (hide, show, show) if view == "matrix" else (show, hide, hide)
+    if view == "matrix":
+        return hide, show, show, hide, hide
+    if view == "sil":
+        return hide, hide, hide, show, show
+    return show, hide, hide, hide, hide
 
 
 @app.callback(

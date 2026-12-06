@@ -9,7 +9,9 @@ What is checked
   2. Linkage merge heights vs a from-scratch implementation of the slide-6
      formulas (MIN, MAX, Group Average, Centroid, Ward's ΔSSE), and vs scipy.
   3. Cutting into K clusters vs scipy.fcluster and sklearn
-     AgglomerativeClustering; ARI vs sklearn.adjusted_rand_score.
+     AgglomerativeClustering; ARI vs sklearn.adjusted_rand_score;
+     silhouette (textbook a_i/b_i formula) vs sklearn.silhouette_score
+     and silhouette_samples, including K=1 and K=n.
   4. The Dash callbacks, called directly: Generate clears the cache, Run /
      Rerun / Run all 5 fill it, switching linkage or metric never touches the
      data, Centroid/Ward are forced to Euclidean, the K slider is a pure
@@ -39,7 +41,10 @@ import numpy as np
 from scipy.cluster.hierarchy import fcluster, linkage
 from scipy.spatial.distance import cdist, pdist, squareform
 from sklearn.cluster import AgglomerativeClustering
-from sklearn.metrics import adjusted_rand_score
+from sklearn.metrics import (
+    adjusted_rand_score, silhouette_samples as sk_sil_samples,
+    silhouette_score as sk_sil_score,
+)
 
 HERE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(HERE))
@@ -816,20 +821,20 @@ def test_presets():
     cache_i = call(A.actions, "btn-runall", 1, 1, 1, 1,
                    6, 3, 0.0, "blobs", 0, 0,
                    out_i[0], {}, "centroid", "euclidean", "final", 2)[1]
-    _, _, st_k2, _ = A.build_view(out_i[0], cache_i, "centroid", "euclidean",
+    _, _, st_k2, *_ = A.build_view(out_i[0], cache_i, "centroid", "euclidean",
                                   "final", 5, 2, [])
     check(st_k2.startswith("Final result · 5 merges · cut at K = 2")
           and st_k2.endswith("Inversion: no clean cut line (K taken by merge order)")
           and "dendrogram heights are not monotone" not in st_k2
           and len(st_k2.splitlines()) == 2,
           "inversion K=2 status is two short lines (no overflow sentence)")
-    _, _, st_k3, _ = A.build_view(out_i[0], cache_i, "centroid", "euclidean",
+    _, _, st_k3, *_ = A.build_view(out_i[0], cache_i, "centroid", "euclidean",
                                   "final", 5, 3, [])
     check(st_k3.startswith("Final result · 5 merges · cut at K = 3")
           and st_k3.endswith("Inversion: heights are not monotone")
           and len(st_k3.splitlines()) == 2,
           "inversion K=3 status notes non-monotone heights on a second line")
-    _, _, st_max, _ = A.build_view(out_i[0], cache_i, "complete", "euclidean",
+    _, _, st_max, *_ = A.build_view(out_i[0], cache_i, "complete", "euclidean",
                                    "final", 5, 2, [])
     check(st_max == "Final result · 5 merges · cut at K = 2",
           "MAX on the inversion points (monotone) has a one-line status")
@@ -863,6 +868,146 @@ def test_presets():
     finally:
         A.PUBLIC_MODE = prev
 
+def test_silhouette():
+    print("\n[9] Silhouette coefficient vs the textbook formula and sklearn")
+    # Hand-worked 3-point example: A=(0,0), B=(0,1), C=(10,0);
+    # clusters {A,B} and {C} (a singleton).
+    X = np.array([[0.0, 0.0], [0.0, 1.0], [10.0, 0.0]])
+    lab = np.array([0, 0, 1])
+    d_ab, d_ac, d_bc = 1.0, 10.0, float(np.hypot(10.0, 1.0))
+    sA = (d_ac - d_ab) / d_ac          # a=1, b=10
+    sB = (d_bc - d_ab) / d_bc          # a=1, b=hypot(10,1)
+    sC = 0.0                           # singleton
+    got = hc.silhouette_samples(X, lab, "euclidean")
+    check(got is not None and np.allclose(got, [sA, sB, sC], atol=1e-12),
+          f"3-point hand formula: s = ({sA:.6f}, {sB:.6f}, {sC:.1f})")
+    check(abs(hc.silhouette_score(X, lab, "euclidean")
+              - (sA + sB + sC) / 3) < 1e-12,
+          "overall score is the mean of s_i")
+
+    # Undefined cases
+    check(hc.silhouette_samples(X, np.array([0, 0, 0]), "euclidean") is None
+          and hc.silhouette_score(X, np.array([0, 0, 0])) is None,
+          "K = 1 is undefined (returns None)")
+    check(hc.silhouette_samples(X, np.array([0, 1, 2]), "euclidean") is None,
+          "K = n (all singletons) is undefined")
+    check(not hc.silhouette_defined(np.array([0, 1])),
+          "n = 2 can never have a defined silhouette")
+    # A two-cluster partition of four points, one of them a singleton: s=0
+    X4 = np.array([[0.0, 0.0], [0.0, 0.2], [0.1, 0.0], [8.0, 0.0]])
+    lab4 = np.array([0, 0, 0, 1])
+    s4 = hc.silhouette_samples(X4, lab4, "euclidean")
+    check(s4 is not None and abs(s4[3]) < 1e-12,
+          "singleton inside a valid partition has s_i = 0")
+
+    # Agreement with sklearn on several datasets, metrics and linkages
+    import app as A
+    cases = [
+        (hc.DataParams(n=60, k=3, spread=0.7, shape="blobs",
+                       outlier_pct=0.0, seed=42), "blobs n=60"),
+        (hc.DataParams(n=80, k=4, spread=0.5, shape="aniso",
+                       outlier_pct=0.0, seed=7), "aniso n=80"),
+        (hc.DataParams(n=50, k=2, spread=0.4, shape="moons",
+                       outlier_pct=0.0, seed=1), "moons n=50"),
+    ]
+    metrics = ["euclidean", "cityblock", "cosine"]
+    methods = ["single", "complete", "average", "ward"]
+    for params, tag in cases:
+        X, y = hc.generate_data(params)
+        for method in methods:
+            Z = hc.compute_linkage(X, method, "euclidean")
+            n = len(X)
+            for k in (2, 3, min(5, n - 1)):
+                lab = hc.cut_k(Z, n, k)
+                ours = hc.silhouette_samples(X, lab, "euclidean")
+                score = hc.silhouette_score(X, lab, "euclidean")
+                ref_s = sk_sil_samples(X, lab, metric="euclidean")
+                ref = sk_sil_score(X, lab, metric="euclidean")
+                check(ours is not None and np.allclose(ours, ref_s, atol=1e-10),
+                      f"{tag} {method} K={k}: samples == sklearn")
+                check(abs(score - ref) < 1e-10,
+                      f"{tag} {method} K={k}: score {score:.4f} == sklearn")
+        # cityblock and cosine on a final average-link cut
+        Z = hc.compute_linkage(X, "average", "euclidean")
+        lab = hc.cut_k(Z, len(X), 2)
+        for metric in metrics:
+            ours = hc.silhouette_samples(X, lab, metric)
+            ref_s = sk_sil_samples(X, lab, metric=metric)
+            check(ours is not None and np.allclose(ours, ref_s, atol=1e-9,
+                                                   rtol=1e-9),
+                  f"{tag} average K=2, {metric}: samples == sklearn")
+
+    # Prepared examples: score is defined at the default K and matches sklearn
+    for pid in hc.PRESET_IDS:
+        variant = "elongated" if pid == "shape" else None
+        X, y, meta = hc.generate_preset(pid, variant)
+        k = int(meta["k"])
+        method = meta["method"]
+        Z = hc.compute_linkage(X, method, "euclidean")
+        lab = hc.cut_k(Z, len(X), k)
+        score = hc.silhouette_score(X, lab, "euclidean")
+        ref = sk_sil_score(X, lab, metric="euclidean")
+        check(score is not None and abs(score - ref) < 1e-10,
+              f"preset {pid} {hc.LINKAGE_SHORT[method]} K={k}: "
+              f"s = {score:.3f} == sklearn")
+
+    # GUI captions: defined at a mid K, undefined at the extremes
+    data = A.make_dataset(hc.DataParams(n=40, k=3, spread=0.6, shape="blobs",
+                                        outlier_pct=0.0, seed=3))
+    cache = A.run_into_cache({}, np.asarray(data["X"]), "average", "euclidean")
+    *_, ari_txt, sil_txt, sil_fig = A.build_view(
+        data, cache, "average", "euclidean", "final", 39, 3, False)
+    X, y = A.unpack(data)
+    Z = A.get_Z(cache, "average", "euclidean")
+    lab = hc.color_labels(Z, 40, 3, y)
+    ref = hc.silhouette_score(X, lab, "euclidean")
+    check(sil_txt == f"silhouette (K = 3) = {ref:.3f}",
+          f"final caption is '{sil_txt}'")
+    check(ari_txt == f"ARI (K = 3) = {hc.ari(y, lab):.3f}",
+          "ARI caption is unchanged")
+    check(any(t.type == "bar" for t in sil_fig.data),
+          "silhouette figure is a bar chart at a valid K")
+    *_, sil_txt1, sil_fig1 = A.build_view(
+        data, cache, "average", "euclidean", "final", 39, 1, False)
+    check(sil_txt1 == "silhouette: undefined (K = 1)"
+          and not sil_fig1.data,
+          "K = 1 shows a friendly undefined message (no bars)")
+    *_, sil_txtn, _ = A.build_view(
+        data, cache, "average", "euclidean", "final", 39, 40, False)
+    check(sil_txtn == "silhouette: undefined (K = n)",
+          "K = n shows a friendly undefined message")
+    *_, sil_a0, _ = A.build_view(
+        data, cache, "average", "euclidean", "animate", 0, 3, False)
+    check(sil_a0 == "silhouette: undefined (every point is its own cluster)",
+          "animation step 0 (n clusters) is undefined")
+    *_, sil_alast, _ = A.build_view(
+        data, cache, "average", "euclidean", "animate", 39, 3, False)
+    check(sil_alast == "silhouette: undefined (1 cluster)",
+          "animation last merge (1 cluster) is undefined")
+    mid = 40 - 4
+    *_, sil_amid, sil_figm = A.build_view(
+        data, cache, "average", "euclidean", "animate", mid, 3, False)
+    owner = hc.labels_after(Z, 40, mid)
+    refm = hc.silhouette_score(X, owner, "euclidean")
+    check(sil_amid == f"silhouette (4 clusters) = {refm:.3f}"
+          and any(t.type == "bar" for t in sil_figm.data),
+          f"animation mid-step caption is '{sil_amid}'")
+    # render still returns badges at [4] and the Run label at [5]
+    r = A.render(data, cache, "average", "euclidean", "final", 39, 3, [])
+    check(r[5] == "↻ Rerun" and r[6] == sil_txt and r[7].data,
+          "render keeps badges/Run in place and appends silhouette")
+    hide, show = {"display": "none"}, {}
+    styles = A.right_panel("sil")
+    check(styles == (hide, hide, hide, show, show),
+          "right-panel Silhouette view shows the plot and the formula")
+    styles = A.right_panel("dendro")
+    check(styles == (show, hide, hide, hide, hide),
+          "Dendrogram view hides the silhouette plot")
+    styles = A.right_panel("matrix")
+    check(styles == (hide, show, show, hide, hide),
+          "Similarity-matrix view still hides the dendrogram")
+
+
 
 if __name__ == "__main__":
     test_data_generation()
@@ -873,4 +1018,5 @@ if __name__ == "__main__":
     test_round3()
     test_multiuser_guards()
     test_presets()
+    test_silhouette()
     print(f"\nALL {N_CHECKS} CHECKS PASSED")

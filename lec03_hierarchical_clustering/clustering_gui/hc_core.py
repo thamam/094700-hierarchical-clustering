@@ -68,6 +68,14 @@ TABLE_NAME = {
     "average": "Group average", "centroid": "Distance between centroids",
     "ward": "Ward's method",
 }
+# Silhouette coefficient (Tan, Steinbach & Kumar). Not on the Lecture 3
+# slides; it is the textbook cluster-validity measure used to judge a cut.
+SILHOUETTE_FORMULA = (
+    "sᵢ = (bᵢ − aᵢ) / max(aᵢ, bᵢ)",
+    "aᵢ = mean distance to the rest of its own cluster;  "
+    "bᵢ = smallest mean distance to another cluster;  "
+    "s = mean of sᵢ.  A singleton has sᵢ = 0.  Undefined when K = 1 or K = n.",
+)
 METRICS = ["euclidean", "cityblock", "cosine"]
 METRIC_LABEL = {"euclidean": "Euclidean", "cityblock": "Manhattan", "cosine": "Cosine"}
 EUCLID_ONLY = {"centroid", "ward"}
@@ -624,6 +632,72 @@ def has_inversion(Z: np.ndarray) -> bool:
 def ari(y_true: np.ndarray, y_pred: np.ndarray) -> float:
     """Adjusted Rand Index; outliers (-1) count as one more true label."""
     return float(adjusted_rand_score(y_true, y_pred))
+
+
+# ---------------------------------------------------------------------------
+# Silhouette coefficient (Tan, Steinbach & Kumar)
+# ---------------------------------------------------------------------------
+def silhouette_defined(labels) -> bool:
+    """True iff 2 <= number of clusters <= n-1 (sklearn's requirement).
+
+    K = 1 has no neighbour cluster, so bᵢ is undefined.  K = n means every
+    point is a singleton, so aᵢ is undefined.  Both cases are reported as
+    undefined in the GUI, rather than raising.
+    """
+    labels = np.asarray(labels)
+    n = len(labels)
+    if n < 3:
+        return False
+    k = len(np.unique(labels))
+    return 2 <= k <= n - 1
+
+
+def silhouette_samples(X: np.ndarray, labels, metric: str = "euclidean"):
+    """Per-point silhouette sᵢ, or None if it is undefined.
+
+    Textbook definition (Tan, Steinbach & Kumar):
+        aᵢ = mean distance from i to the other points in its own cluster
+        bᵢ = min over other clusters C of (mean distance from i to points in C)
+        sᵢ = (bᵢ − aᵢ) / max(aᵢ, bᵢ)
+    A singleton has sᵢ = 0, as in sklearn.  Distances use `metric`.
+    """
+    X = np.asarray(X, float)
+    labels = np.asarray(labels)
+    if not silhouette_defined(labels):
+        return None
+    n = len(labels)
+    D = pairwise_matrix(X, metric)
+    clusters = np.unique(labels)
+    members = {c: np.flatnonzero(labels == c) for c in clusters}
+    s = np.zeros(n)
+    for i in range(n):
+        own = members[labels[i]]
+        if len(own) == 1:
+            s[i] = 0.0
+            continue
+        a = float(D[i, own[own != i]].mean())
+        b = min(float(D[i, members[c]].mean())
+                for c in clusters if c != labels[i])
+        denom = max(a, b)
+        s[i] = 0.0 if denom == 0.0 else (b - a) / denom
+    return s
+
+
+def silhouette_score(X: np.ndarray, labels, metric: str = "euclidean"):
+    """Mean silhouette s, or None if it is undefined."""
+    s = silhouette_samples(X, labels, metric)
+    return None if s is None else float(np.mean(s))
+
+
+def silhouette_cluster_means(labels, samples):
+    """[(cluster_id, mean sᵢ, size), ...] in first-seen cluster order."""
+    labels = np.asarray(labels)
+    samples = np.asarray(samples, float)
+    out = []
+    for c in np.unique(labels):
+        mask = labels == c
+        out.append((c, float(samples[mask].mean()), int(mask.sum())))
+    return out
 
 
 # ---------------------------------------------------------------------------

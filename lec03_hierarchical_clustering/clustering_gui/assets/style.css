@@ -164,3 +164,19 @@ header .sub { font-size: 18px; color: #333; }
   background: #FFF6D8; border: 2px solid #E69F00; border-left-width: 8px;
   padding: 8px 12px; border-radius: 6px; margin-top: 8px; font-weight: 500; }
 .preset-note:empty { display: none; }
+
+
+/* silhouette score next to ARI, and the right-panel silhouette view */
+.scores { display: flex; flex-direction: column; align-items: flex-end;
+  gap: 0; min-width: 280px; line-height: 1.25; }
+.ari, .sil { font-size: 22px; font-weight: 700; white-space: nowrap; min-width: 0; }
+.ari { color: #0072B2; }
+.sil { color: #007A5A; }
+.sil-bar { display: flex; flex-direction: column; gap: 2px; padding: 2px 6px; }
+.sil-formula { font-size: 16px; white-space: normal; overflow-x: visible;
+  padding: 4px 10px; line-height: 1.35; }
+.sil-formula .f-name { font-weight: 800; margin-right: 12px; }
+.sil-formula .f-math { font-family: "STIX Two Math", "Cambria Math", "Times New Roman", serif;
+  font-size: 18px; margin-right: 14px; letter-spacing: 0.3px; }
+.sil-formula .f-words { color: #333; font-style: italic; font-size: 15px;
+  white-space: normal; }
