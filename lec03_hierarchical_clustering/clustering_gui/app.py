@@ -841,6 +841,12 @@ def labeled(label, comp, hint=None):
                     className="ctl")
 
 
+def details(summary, *children, open=False, cls="", **kw):
+    """Native <details>: collapsed by default, no callback needed."""
+    return html.Details([html.Summary(summary), html.Div(list(children), className="det-body")],
+                        open=open, className=f"adv {cls}".strip(), **kw)
+
+
 def build_layout():
     d0 = make_dataset(DEFAULTS)
     preset_options = (
@@ -853,8 +859,8 @@ def build_layout():
               html.Div(hc.PRESET_META[pid]["tile_desc"], className="tile-desc")]),
             "value": pid} for pid in hc.PRESET_IDS]
     )
-    preset_panel = panel(
-        "Prepared examples",
+    preset_panel = html.Section([
+        html.Div("Prepared examples", className="section-label"),
         dcc.RadioItems(id="preset", value="custom", className="tiles preset-tiles",
                        options=preset_options),
         html.Div([
@@ -867,101 +873,77 @@ def build_layout():
         ], id="shape-variant-wrap", className="ctl",
            style={"display": "none"}),
         html.Div(id="preset-note", className="preset-note"),
-        cls="preset-panel",
-    )
-    data_panel = panel(
-        "1 · Data",
+    ], className="presets")
+
+    # ---- left sidebar: three tabs, one visible at a time -----------------
+    tab_data = html.Div([
         labeled("Number of points", dcc.Slider(
             id="n-points", min=6, max=300, step=1, value=DEFAULTS.n,
-            marks={6: "6", 10: "10", 100: "100", 200: "200", 300: "300"})),
+            marks={6: "6", 100: "100", 200: "200", 300: "300"})),
         labeled("True clusters  (Two moons: always 2)", dcc.Slider(
             id="n-clusters", min=1, max=6, step=1, value=DEFAULTS.k,
             marks={i: str(i) for i in range(1, 7)})),
-        labeled("Cluster spread (noise)", dcc.Slider(
-            id="spread", min=0.1, max=2.5, step=0.1, value=DEFAULTS.spread,
-            marks={0.1: "0.1", 1: "1", 2: "2", 2.5: "2.5"})),
-        labeled("Shape", dcc.Dropdown(
-            id="shape", value=DEFAULTS.shape, clearable=False, searchable=False,
-            options=[{"label": hc.SHAPE_LABEL[s], "value": s} for s in hc.SHAPES])),
-        labeled("Outliers (%)", dcc.Slider(
-            id="outliers", min=0, max=20, step=1, value=DEFAULTS.outlier_pct,
-            marks={0: "0", 5: "5", 10: "10", 20: "20"})),
-        html.Div([
-            labeled("Random seed", html.Div([
-                dcc.Input(id="seed", type="number", value=DEFAULTS.seed, min=0,
-                          max=999999, step=1, className="seed-input"),
-                html.Button("🎲", id="seed-random", className="btn btn-light",
-                            title="Random seed"),
-            ], className="row-inline")),
-            labeled("Cluster centres", dcc.RadioItems(
-                id="center-mode", value="auto", inline=True,
-                className="radio-big segmented",
-                options=[{"label": "Auto", "value": "auto"},
-                         {"label": "Manual", "value": "manual"}])),
-        ], className="row-inline two-ctl"),
-        html.Div(id="center-hint", className="hint note"),
         html.Button("⟳  Generate data", id="btn-generate",
                     className="btn btn-primary wide btn-generate"),
         html.Div(id="data-dirty", className="hint warn"),
         html.Div(d0["desc"], id="data-desc", className="hint"),
-    )
-    method_panel = panel(
-        "2 · Cluster distance d(Ci, Cj)",
+        details(
+            "Advanced data settings",
+            labeled("Cluster spread (noise)", dcc.Slider(
+                id="spread", min=0.1, max=2.5, step=0.1, value=DEFAULTS.spread,
+                marks={0.1: "0.1", 1: "1", 2: "2", 2.5: "2.5"})),
+            labeled("Shape", dcc.Dropdown(
+                id="shape", value=DEFAULTS.shape, clearable=False,
+                searchable=False,
+                options=[{"label": hc.SHAPE_LABEL[s], "value": s}
+                         for s in hc.SHAPES])),
+            labeled("Outliers (%)", dcc.Slider(
+                id="outliers", min=0, max=20, step=1, value=DEFAULTS.outlier_pct,
+                marks={0: "0", 5: "5", 10: "10", 20: "20"})),
+            html.Div([
+                labeled("Random seed", html.Div([
+                    dcc.Input(id="seed", type="number", value=DEFAULTS.seed,
+                              min=0, max=999999, step=1, className="seed-input"),
+                    html.Button("🎲", id="seed-random", className="btn btn-light",
+                                title="Random seed"),
+                ], className="row-inline")),
+                labeled("Cluster centres", dcc.RadioItems(
+                    id="center-mode", value="auto", inline=True,
+                    className="radio-big segmented",
+                    options=[{"label": "Auto", "value": "auto"},
+                             {"label": "Manual", "value": "manual"}])),
+            ], className="row-inline two-ctl"),
+            html.Div(id="center-hint", className="hint note"),
+        ),
+    ], id="tab-data", className="tab-pane")
+
+    tab_cluster = html.Div([
+        html.Div("Cluster distance  d(Ci, Cj)", className="section-label"),
         dcc.RadioItems(
             id="linkage", value="single", className="tiles",
             options=[{"label": html.Div([
                           html.Div(hc.LINKAGE_SHORT_NAME[m], className="tile-name"),
                           html.Div(hc.LINKAGE_TILE_DESC[m], className="tile-desc")]),
                       "value": m} for m in hc.LINKAGES]),
-        labeled("Point-to-point metric ‖x − y‖", dcc.RadioItems(
-            id="metric", value="euclidean", inline=True, className="radio-big",
-            options=[{"label": hc.METRIC_LABEL[m], "value": m} for m in hc.METRICS])),
-        html.Div(id="metric-note", className="hint note"),
-    )
-    run_bar = html.Div([
-        html.Div([
-            html.Button("▶ Run", id="btn-run", className="btn btn-primary"),
-            html.Button("Run all 5", id="btn-runall", className="btn"),
-            html.Div(id="badges", className="badges"),
-        ], className="bar-group"),
-        html.Div([
-            dcc.RadioItems(id="mode", value="final", inline=True, className="radio-big",
-                           options=[{"label": "Final result", "value": "final"},
-                                    {"label": "Animate", "value": "animate"}]),
-        ], className="bar-group"),
-        html.Div([
-            html.Button("⏮", id="btn-reset", className="btn icon", title="Reset"),
-            html.Button("◀", id="btn-back", className="btn icon", title="Step back"),
-            html.Button("▶ Play", id="btn-play", className="btn icon play", title="Play / pause"),
-            html.Button("▶|", id="btn-fwd", className="btn icon", title="Step forward"),
-            html.Div(labeled("Speed (merges/s)", dcc.Slider(
-                id="speed", min=1, max=6, step=1, value=3,
-                marks={k: f"{v:g}" for k, v in SPEEDS.items()})), className="speed"),
-            html.Div(labeled("Replay: merge step", dcc.Slider(
-                id="scrub", min=0, max=len(d0["X"]) - 1, step=1,
-                value=len(d0["X"]) - 1, updatemode="drag", disabled=True,
-                marks=scrub_marks(len(d0["X"]) - 1))), className="scrub"),
-        ], className="bar-group anim-controls", id="anim-controls"),
-    ], className="run-bar")
-    k_bar = html.Div([
-        html.Div(labeled("K: cut the dendrogram into K clusters", dcc.Slider(
-            id="k", min=1, max=20, step=1, value=DEFAULTS.k,
-            marks={i: str(i) for i in (1, 2, 3, 4, 5, 6, 8, 10, 15, 20)})),
-            className="k-slider"),
-        dcc.Checklist(id="truth", value=[], className="radio-big",
-                      options=[{"label": " Show true labels (marker shape)",
+        details(
+            "Point-to-point metric",
+            labeled("Metric  ‖x − y‖", dcc.RadioItems(
+                id="metric", value="euclidean", inline=True, className="radio-big",
+                options=[{"label": hc.METRIC_LABEL[m], "value": m}
+                         for m in hc.METRICS])),
+            html.Div(id="metric-note", className="hint note"),
+        ),
+        details(
+            "What is this? (formula)",
+            html.Div(id="formula", className="formula-bar"),
+        ),
+    ], id="tab-cluster", className="tab-pane", style={"display": "none"})
+
+    tab_tools = html.Div([
+        dcc.Checklist(id="measure", value=[], className="radio-big",
+                      options=[{"label": " 📏 Measure distance (click 2 points)",
                                 "value": "on"}]),
         html.Div([
-            html.Div("ARI: –", id="ari", className="ari"),
-            html.Div("silhouette: –", id="sil", className="sil"),
-        ], className="scores"),
-        html.Button("⤓ Export all 5", id="btn-export", className="btn btn-dark"),
-    ], className="k-bar")
-    tools_bar = html.Div([
-        html.Div([
-            dcc.Checklist(id="measure", value=[], className="radio-big",
-                          options=[{"label": " 📏 Measure distance (click 2 points)",
-                                    "value": "on"}]),
             html.Label("A", className="ctl-label inline"),
             dcc.Input(id="pt-a", type="number", min=0, step=1, placeholder="#",
                       className="seed-input idx-input", debounce=True),
@@ -971,17 +953,76 @@ def build_layout():
             html.Button("✕ Clear", id="btn-clear-pair", className="btn btn-light"),
         ], className="bar-group"),
         html.Div(id="measure-readout", className="readout"),
-    ], className="k-bar tools-bar")
+        dcc.Checklist(id="truth", value=[], className="radio-big",
+                      options=[{"label": " Show true labels (marker shape)",
+                                "value": "on"}]),
+        html.Button("⤓ Export all 5", id="btn-export", className="btn btn-light"),
+        html.Div(id="export-msg", className="hint"),
+    ], id="tab-tools", className="tab-pane", style={"display": "none"})
+
+    sidebar = html.Aside([
+        dcc.RadioItems(id="side-tab", value="data", inline=True,
+                       className="tabbar",
+                       options=[{"label": "Data", "value": "data"},
+                                {"label": "Clustering", "value": "cluster"},
+                                {"label": "Tools", "value": "tools"}]),
+        tab_data, tab_cluster, tab_tools,
+    ], className="sidebar")
+
+    # ---- main: Run row (essentials), Advanced run options, plots, K ------
+    run_bar = html.Div([
+        html.Div([
+            html.Button("▶ Run", id="btn-run", className="btn btn-primary"),
+            html.Button("▶ Play", id="btn-play", className="btn", title="Play / pause"),
+            html.Div(id="status", className="status"),
+        ], className="run-row"),
+        details(
+            "Advanced",
+            html.Div([
+                html.Button("Run all 5", id="btn-runall", className="btn btn-light"),
+                html.Div(id="badges", className="badges"),
+                dcc.RadioItems(id="mode", value="final", inline=True,
+                               className="radio-big",
+                               options=[{"label": "Final result", "value": "final"},
+                                        {"label": "Animate", "value": "animate"}]),
+            ], className="bar-group"),
+            html.Div([
+                html.Button("⏮", id="btn-reset", className="btn btn-light icon", title="Reset"),
+                html.Button("◀", id="btn-back", className="btn btn-light icon", title="Step back"),
+                html.Button("▶|", id="btn-fwd", className="btn btn-light icon", title="Step forward"),
+                html.Div(labeled("Speed (merges/s)", dcc.Slider(
+                    id="speed", min=1, max=6, step=1, value=3,
+                    marks={k: f"{v:g}" for k, v in SPEEDS.items()})), className="speed"),
+                html.Div(labeled("Replay: merge step", dcc.Slider(
+                    id="scrub", min=0, max=len(d0["X"]) - 1, step=1,
+                    value=len(d0["X"]) - 1, updatemode="drag", disabled=True,
+                    marks=scrub_marks(len(d0["X"]) - 1))), className="scrub"),
+            ], className="bar-group anim-controls", id="anim-controls"),
+            cls="run-adv",
+        ),
+    ], className="run-bar")
+
+    k_bar = html.Div([
+        html.Div(labeled("K: cut the dendrogram into K clusters", dcc.Slider(
+            id="k", min=1, max=20, step=1, value=DEFAULTS.k,
+            marks={i: str(i) for i in (1, 2, 3, 4, 5, 6, 8, 10, 15, 20)})),
+            className="k-slider"),
+        html.Div([
+            html.Div("ARI: –", id="ari", className="ari"),
+            html.Div("silhouette: –", id="sil", className="sil"),
+        ], className="scores"),
+    ], className="k-bar")
+
     view_bar = html.Div([
-        html.Button("▦ Compute similarity matrix", id="btn-matrix",
-                    className="btn btn-light"),
         dcc.RadioItems(id="right-view", value="dendro", inline=True,
-                       className="radio-big",
+                       className="tabbar",
                        options=[{"label": "Dendrogram", "value": "dendro"},
                                 {"label": "Similarity matrix", "value": "matrix"},
                                 {"label": "Silhouette", "value": "sil"}]),
-    ], className="bar-group view-bar")
+    ], className="view-bar")
     matrix_bar = html.Div([
+        html.Button("▦ Compute similarity matrix", id="btn-matrix",
+                    className="btn btn-light small"),
         html.Div([
             html.Span("Values:", className="ctl-label inline"),
             dcc.RadioItems(id="mat-values", value="dist", inline=True,
@@ -1012,18 +1053,15 @@ def build_layout():
         dcc.Download(id="dl-png"),
         dcc.Download(id="dl-pdf"),
         html.Header([
-            html.H1("Hierarchical clustering · agglomerative"),
+            html.H1("Hierarchical clustering"),
             html.Div("094700 Intro to Data Science & Engineering · Lecture 3 · "
                      "Dr. Tomer Harari Hamam", className="sub"),
         ]),
         preset_panel,
         html.Div([
-            html.Aside([data_panel, method_panel], className="sidebar"),
+            sidebar,
             html.Main([
                 run_bar,
-                html.Div(id="formula", className="formula-bar"),
-                html.Div([html.Div(id="status", className="status"), view_bar],
-                         className="status-row"),
                 html.Div([
                     dcc.Graph(id="scatter", className="graph",
                               # shapePosition: the manual-centre anchors are
@@ -1031,6 +1069,7 @@ def build_layout():
                               config={"displaylogo": False,
                                       "edits": {"shapePosition": True}}),
                     html.Div([
+                        view_bar,
                         dcc.Graph(id="dendro", className="graph fill",
                                   config={"displaylogo": False}),
                         matrix_bar,
@@ -1039,20 +1078,23 @@ def build_layout():
                                   style={"display": "none"}),
                         html.Div([
                             html.Div([
-                                html.Span("Silhouette", className="f-name"),
-                                html.Span(hc.SILHOUETTE_FORMULA[0], className="f-math"),
-                                html.Span(hc.SILHOUETTE_FORMULA[1], className="f-words"),
-                            ], className="formula-bar sil-formula"),
-                            html.Div([
                                 html.Span("— —  cluster coefficient (one cluster)",
                                           className="sil-key cluster-coeff"),
                                 html.Span("— —  clustering coefficient (all points)",
                                           className="sil-key clustering-coeff"),
                             ], id="sil-legend", className="sil-legend"),
-                            html.Div(
-                                "Each cluster’s bars form its silhouette (Rousseeuw, 1987).  "
-                                "Hover a bar to see a(i), b(i) and s, and to highlight the point.",
-                                id="sil-caption", className="sil-caption"),
+                            details(
+                                "What is this?",
+                                html.Div([
+                                    html.Span("Silhouette", className="f-name"),
+                                    html.Span(hc.SILHOUETTE_FORMULA[0], className="f-math"),
+                                    html.Span(hc.SILHOUETTE_FORMULA[1], className="f-words"),
+                                ], className="formula-bar sil-formula"),
+                                html.Div(
+                                    "Each cluster’s bars form its silhouette (Rousseeuw, 1987).  "
+                                    "Hover a bar to see a(i), b(i) and s, and to highlight the point.",
+                                    id="sil-caption", className="sil-caption"),
+                            ),
                         ], id="sil-bar", className="sil-bar", style={"display": "none"}),
                         dcc.Graph(id="sil-graph", className="graph fill",
                                   config={"displaylogo": False, "responsive": True},
@@ -1061,8 +1103,6 @@ def build_layout():
                     ], className="right-cell"),
                 ], className="graphs"),
                 k_bar,
-                tools_bar,
-                html.Div(id="export-msg", className="hint"),
                 html.Img(id="export-preview", className="export-preview"),
             ], className="main"),
         ], className="body"),
@@ -1073,6 +1113,18 @@ app = Dash(__name__, title="Lecture 3 · Hierarchical clustering",
            assets_folder=str(HERE / "assets"))
 server = app.server          # WSGI entry: gunicorn app:server
 app.layout = build_layout
+
+
+@app.callback(Output("tab-data", "style"), Output("tab-cluster", "style"),
+              Output("tab-tools", "style"), Input("side-tab", "value"))
+def side_tabs(tab):
+    """Only one settings group is visible at a time."""
+    hide, show = {"display": "none"}, {}
+    if tab == "cluster":
+        return hide, show, hide
+    if tab == "tools":
+        return hide, hide, show
+    return show, hide, hide
 
 
 # ---------------------------------------------------------------------------

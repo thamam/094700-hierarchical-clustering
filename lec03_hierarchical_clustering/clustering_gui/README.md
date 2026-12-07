@@ -30,15 +30,15 @@ make             # print the target list
 Overrides: `make init PYTHON=/opt/homebrew/bin/python3`, `make run PORT=8060`.
 You can also run it directly: `.venv/bin/python app.py --port 8050 --open`.
 
-Tip for class: the layout fits a 1920×1080 screen. On a lower-resolution projector, zoom the browser out (⌘ −) rather than scrolling.
+Tip for class: the default view fits 1920×1080 and 1366×768 without scrolling. Advanced options are folded away (click ▸ to open them), and the left sidebar has three tabs: **Data**, **Clustering** and **Tools**.
 
 ## How to use it
 
 1. Either click a **Prepared example** tile (see below) or adjust the data controls and press **Generate data**.
-2. Pick a linkage (MIN, MAX, Group Average, Centroid, or Ward) and a point metric. Centroid and Ward always use Euclidean distance.
-3. Press **▶ Run** (or **Run all 5**). In **Animate** mode the tree grows step by step; drag the replay slider or use Play / Pause / step.
+2. In the **Clustering** tab pick a linkage (MIN, MAX, Group Average, Centroid, or Ward); the point metric is in a fold below. Centroid and Ward always use Euclidean distance.
+3. Press **▶ Run** (or **Run all 5**, under **Advanced**). **▶ Play** grows the tree step by step; step buttons, speed and the replay slider are under **Advanced**.
 4. Move **K** to cut the dendrogram live. **ARI** scores the cut against the true labels. **silhouette** is the mean silhouette coefficient of that cut (textbook formula: *sᵢ* = (*bᵢ* − *aᵢ*) / max(*aᵢ*, *bᵢ*), using the current point metric). It is undefined when K = 1 or K = *n*. Switch the right-hand panel to **Silhouette** for an optional Rousseeuw (1987) plot: one bar per point, sorted within each cluster. A red dashed line is that cluster's mean *s* (cluster coefficient); a blue dashed line is the mean over all points (clustering coefficient). Hover a bar to see *a(i)*, *b(i)* and *s*, and to highlight the point on the scatter plot. Silhouette rewards compact clusters, so it can disagree with ARI on elongated shapes (try the Shape preset).
-5. Optional tools: measure the distance between two points, compute the similarity matrix, or export a comparison grid of all five methods (PNG + PDF download).
+5. Optional tools (Tools tab): measure the distance between two points, compute the similarity matrix, or export a comparison grid of all five methods (PNG + PDF download).
 
 ## Prepared examples
 

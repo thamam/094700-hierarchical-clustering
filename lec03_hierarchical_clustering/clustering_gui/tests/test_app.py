@@ -1078,6 +1078,99 @@ def test_silhouette():
           "layout includes sil-caption, sil-legend, sil-graph and the score id")
 
 
+def _walk(node, out=None):
+    out = [] if out is None else out
+    out.append(node)
+    children = getattr(node, "children", None)
+    if children is not None:
+        if not isinstance(children, (list, tuple)):
+            children = [children]
+        for ch in children:
+            _walk(ch, out)
+    return out
+
+
+def _text(node):
+    c = getattr(node, "children", None)
+    if isinstance(c, str):
+        return c
+    if isinstance(c, (list, tuple)):
+        return " ".join(_text(x) for x in c)
+    return _text(c) if c is not None else ""
+
+
+def test_calm_layout():
+    """Redesign: tabs for settings, progressive disclosure, nothing lost."""
+    import app as A
+    layout = A.app.layout() if callable(A.app.layout) else A.app.layout
+    nodes = _walk(layout)
+    by_id = {getattr(n, "id", None): n for n in nodes if getattr(n, "id", None)}
+    # 1. every control the callbacks / lecture notes rely on is still there
+    must_have = """preset shape-variant preset-note n-points n-clusters spread shape
+        outliers seed seed-random center-mode center-hint btn-generate data-dirty
+        data-desc linkage metric metric-note btn-run btn-runall badges mode btn-reset
+        btn-back btn-play btn-fwd speed scrub formula status right-view btn-matrix
+        mat-values mat-order btn-csv matrix-info matrix-graph dendro scatter sil-bar
+        sil-legend sil-caption sil-graph k truth ari sil btn-export measure pt-a pt-b
+        btn-clear-pair measure-readout export-msg export-preview""".split()
+    missing = [i for i in must_have if i not in by_id]
+    check(not missing, f"redesign keeps every component id (missing: {missing})")
+    # 2. settings live in three tabs; only Data shows first
+    tab = by_id["side-tab"]
+    check([o["value"] for o in tab.options] == ["data", "cluster", "tools"]
+          and tab.value == "data", "sidebar tabs: Data / Clustering / Tools, Data first")
+    check(A.side_tabs("data") == ({}, {"display": "none"}, {"display": "none"}),
+          "Data tab shows only the data pane")
+    check(A.side_tabs("cluster") == ({"display": "none"}, {}, {"display": "none"}),
+          "Clustering tab shows only the clustering pane")
+    check(A.side_tabs("tools") == ({"display": "none"}, {"display": "none"}, {}),
+          "Tools tab shows only the tools pane")
+    check(by_id["tab-cluster"].style == {"display": "none"}
+          and by_id["tab-tools"].style == {"display": "none"},
+          "Clustering and Tools panes start hidden")
+
+    def inside(container_id, cid):
+        return any(getattr(n, "id", None) == cid for n in _walk(by_id[container_id]))
+
+    # 3. essentials are in the open, advanced things are inside <details>
+    dets = [n for n in nodes if type(n).__name__ == "Details"]
+    check(all(not d.open for d in dets), "every Advanced / What-is-this section starts collapsed")
+
+    def in_details(cid):
+        return any(any(getattr(n, "id", None) == cid for n in _walk(d)) for d in dets)
+
+    for cid in ("spread", "shape", "outliers", "seed", "center-mode", "metric",
+                "btn-runall", "badges", "mode", "btn-reset", "btn-back", "btn-fwd",
+                "speed", "scrub", "formula", "sil-caption"):
+        check(in_details(cid), f"'{cid}' sits behind an Advanced / What-is-this fold")
+    for cid in ("preset", "n-points", "n-clusters", "btn-generate", "linkage",
+                "btn-run", "btn-play", "k", "scatter", "dendro", "right-view",
+                "sil-legend", "ari", "sil"):
+        check(not in_details(cid), f"essential '{cid}' is visible without opening anything")
+    check(inside("tab-tools", "measure") and inside("tab-tools", "truth")
+          and inside("tab-tools", "btn-export"),
+          "Tools tab holds measure distance, true labels and export")
+    check(inside("tab-cluster", "linkage") and inside("tab-cluster", "metric"),
+          "Clustering tab holds cluster distance and point metric")
+    check(inside("tab-data", "btn-generate") and inside("tab-data", "seed"),
+          "Data tab holds generate and the seed")
+    # 4. right panel is a tab bar
+    rv = by_id["right-view"]
+    check([o["value"] for o in rv.options] == ["dendro", "matrix", "sil"]
+          and "tabbar" in rv.className, "right panel is a Dendrogram / Matrix / Silhouette tab bar")
+    # 5. labels the student announcement refers to are unchanged
+    texts = " ".join(_text(n) for n in nodes)
+    texts += " " + " ".join(_text(o["label"]) for o in by_id["preset"].options)
+    for label in ("Prepared examples", "Custom", "Play",
+                  "K: cut the dendrogram into K clusters"):
+        check(label in texts, f"announcement label still present: {label!r}")
+    check(A.hc.PRESET_META and "What to look for" in (A.hc.preset_note("outliers") or ""),
+          "'What to look for' note text unchanged")
+    css = (Path(A.__file__).parent / "assets" / "style.css").read_text()
+    check("#009E73" not in css and "#FFF6D8" not in css,
+          "no saturated green badges or yellow banner left in the stylesheet")
+
+
 if __name__ == "__main__":
     test_data_generation()
     test_linkage_against_slides_and_scipy()
@@ -1088,4 +1181,5 @@ if __name__ == "__main__":
     test_multiuser_guards()
     test_presets()
     test_silhouette()
+    test_calm_layout()
     print(f"\nALL {N_CHECKS} CHECKS PASSED")
