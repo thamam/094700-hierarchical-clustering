@@ -652,14 +652,15 @@ def silhouette_defined(labels) -> bool:
     return 2 <= k <= n - 1
 
 
-def silhouette_samples(X: np.ndarray, labels, metric: str = "euclidean"):
-    """Per-point silhouette sᵢ, or None if it is undefined.
+def silhouette_parts(X: np.ndarray, labels, metric: str = "euclidean"):
+    """Return (s, a, b) per point, or None if the silhouette is undefined.
 
     Textbook definition (Tan, Steinbach & Kumar):
         aᵢ = mean distance from i to the other points in its own cluster
         bᵢ = min over other clusters C of (mean distance from i to points in C)
         sᵢ = (bᵢ − aᵢ) / max(aᵢ, bᵢ)
-    A singleton has sᵢ = 0, as in sklearn.  Distances use `metric`.
+    A singleton has sᵢ = 0, as in sklearn (aᵢ is then nan; bᵢ is still
+    the nearest-cluster mean).  Distances use `metric`.
     """
     X = np.asarray(X, float)
     labels = np.asarray(labels)
@@ -670,17 +671,27 @@ def silhouette_samples(X: np.ndarray, labels, metric: str = "euclidean"):
     clusters = np.unique(labels)
     members = {c: np.flatnonzero(labels == c) for c in clusters}
     s = np.zeros(n)
+    a_arr = np.full(n, np.nan)
+    b_arr = np.full(n, np.nan)
     for i in range(n):
         own = members[labels[i]]
+        b = min(float(D[i, members[c]].mean())
+                for c in clusters if c != labels[i])
+        b_arr[i] = b
         if len(own) == 1:
             s[i] = 0.0
             continue
         a = float(D[i, own[own != i]].mean())
-        b = min(float(D[i, members[c]].mean())
-                for c in clusters if c != labels[i])
+        a_arr[i] = a
         denom = max(a, b)
         s[i] = 0.0 if denom == 0.0 else (b - a) / denom
-    return s
+    return s, a_arr, b_arr
+
+
+def silhouette_samples(X: np.ndarray, labels, metric: str = "euclidean"):
+    """Per-point silhouette sᵢ, or None if it is undefined."""
+    parts = silhouette_parts(X, labels, metric)
+    return None if parts is None else parts[0]
 
 
 def silhouette_score(X: np.ndarray, labels, metric: str = "euclidean"):

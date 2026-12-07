@@ -361,23 +361,39 @@ def silhouette_caption(X, labels, metric, kind="K", k=None) -> str:
     return f"silhouette ({n_cl} clusters) = {score:.3f}"
 
 
-def silhouette_figure(X, labels, color_idx, metric, title):
-    """Classic sideways silhouette bars, coloured like the scatter plot.
+# Colours for the two mean lines on the silhouette plot (slide: red =
+# one cluster, blue = all points).  Vermillion is the Okabe–Ito red.
+CLUSTER_COEFF_COLOR = "#D55E00"
+CLUSTERING_COEFF_COLOR = "#0072B2"
+SIL_HOVER_NAME = "sil-hover"
 
-    Points are grouped by cluster and sorted by sᵢ (largest at the top of
-    each group).  A dashed line marks the mean s.  Undefined cuts show a
-    short message instead of a chart.
+
+def _fmt_ab(v) -> str:
+    if v is None or (isinstance(v, float) and np.isnan(v)):
+        return "— (singleton)"
+    return f"{float(v):.3f}"
+
+
+def silhouette_figure(X, labels, color_idx, metric, title):
+    """Rousseeuw-style silhouette plot, coloured like the scatter plot.
+
+    One horizontal bar per point, grouped by cluster and sorted by sᵢ
+    (largest at the top of each group).  A red dashed line in each group
+    is that cluster's mean s (cluster coefficient); a blue dashed line is
+    the mean over all points (clustering coefficient).  Hover a bar to
+    see aᵢ, bᵢ and s.  Undefined cuts show a short message instead.
     """
     labels = np.asarray(labels)
     color_idx = np.asarray(color_idx)
-    samples = hc.silhouette_samples(X, labels, metric)
-    if samples is None:
+    parts = hc.silhouette_parts(X, labels, metric)
+    if parts is None:
         n_cl = len(np.unique(labels)) if len(labels) else 0
         if n_cl <= 1:
             msg = "undefined when K = 1<br>no neighbouring cluster, so bᵢ is missing"
         else:
             msg = "undefined when K = n<br>every point is a singleton, so aᵢ is missing"
         return placeholder_figure(msg, "Silhouette")
+    samples, a_arr, b_arr = parts
     # Cluster order: first by displayed colour, then by label, so the bars
     # line up with the colours on the scatter plot.
     clusters = []
@@ -386,7 +402,8 @@ def silhouette_figure(X, labels, color_idx, metric, title):
         if c not in seen:
             clusters.append(c)
             seen.add(c)
-    ys, widths, colors, hovers, tick_y, tick_t = [], [], [], [], [], []
+    ys, widths, colors, hovers, ids = [], [], [], [], []
+    tick_y, tick_t, cluster_means, cluster_spans = [], [], [], []
     y = 0
     gap = 1.5
     for c in clusters:
@@ -396,38 +413,119 @@ def silhouette_figure(X, labels, color_idx, metric, title):
         col = color_idx[idx[0]]
         hexcol = hc.SINGLETON_GRAY if col < 0 else hc.PALETTE[int(col) % len(hc.PALETTE)]
         mean_c = float(samples[idx].mean())
-        for j, i in enumerate(idx):
+        disp = len(tick_t) + 1
+        for i in idx:
             ys.append(y)
             widths.append(float(samples[i]))
             colors.append(hexcol)
-            hovers.append(f"point {int(i)}  ·  cluster {c}  ·  sᵢ = {samples[i]:+.3f}")
+            ids.append(int(i))
+            hovers.append(
+                f"point {int(i)}<br>"
+                f"cluster {disp}<br>"
+                f"a(i) = {_fmt_ab(a_arr[i])}<br>"
+                f"b(i) = {_fmt_ab(b_arr[i])}<br>"
+                f"s = {hc._num(float(samples[i]), 3)}"
+            )
             y += 1
         tick_y.append((start + y - 1) / 2)
-        tick_t.append(f"cluster {len(tick_t) + 1}   s̄ = {mean_c:+.2f}   (n = {len(idx)})")
+        tick_t.append(f"cluster {disp}   (n = {len(idx)})")
+        cluster_means.append(mean_c)
+        cluster_spans.append((start - 0.4, y - 0.6))
         y += gap
     mean_s = float(np.mean(samples))
     fig = go.Figure()
     fig.add_trace(go.Bar(
         x=widths, y=ys, orientation="h", width=0.9,
         marker=dict(color=colors, line=dict(width=0)),
-        hovertext=hovers, hoverinfo="text"))
-    fig.add_vline(x=mean_s, line=dict(color="#111", width=3, dash="dash"))
+        customdata=ids,               # point index, used to highlight the scatter
+        hovertext=hovers, hoverinfo="text", showlegend=False))
+    # Red dashed mean line, one per cluster (cluster coefficient).
+    for mean_c, (y0, y1), disp in zip(cluster_means, cluster_spans, range(1, len(clusters) + 1)):
+        fig.add_shape(type="line", x0=mean_c, x1=mean_c, y0=y0, y1=y1,
+                      line=dict(color=CLUSTER_COEFF_COLOR, width=3, dash="dash"),
+                      layer="above")
+        left = mean_c <= 0.75
+        fig.add_annotation(
+            x=mean_c, y=(y0 + y1) / 2, text=f"{mean_c:.2f}",
+            showarrow=False, font=dict(size=16, color=CLUSTER_COEFF_COLOR),
+            bgcolor="rgba(255,255,255,0.9)",
+            xanchor="left" if left else "right", xshift=8 if left else -8)
+    # Blue dashed line: mean over all points (clustering coefficient).
+    fig.add_vline(x=mean_s, line=dict(color=CLUSTERING_COEFF_COLOR, width=3,
+                                      dash="dash"))
     fig.add_annotation(
         x=mean_s, y=1.0, xref="x", yref="paper",
-        text=f"s̄ = {mean_s:+.3f}", showarrow=False,
-        font=dict(size=20, color="#111"), bgcolor="rgba(255,255,255,0.9)",
-        xanchor="left" if mean_s <= 0.7 else "right", xshift=8 if mean_s <= 0.7 else -8,
-        yanchor="bottom")
+        text=f"all points {mean_s:.2f}", showarrow=False,
+        font=dict(size=18, color=CLUSTERING_COEFF_COLOR),
+        bgcolor="rgba(255,255,255,0.9)",
+        xanchor="left" if mean_s <= 0.7 else "right",
+        xshift=8 if mean_s <= 0.7 else -8, yanchor="bottom")
+    # Legend entries (dummy traces).
+    fig.add_trace(go.Scatter(
+        x=[None], y=[None], mode="lines",
+        line=dict(color=CLUSTER_COEFF_COLOR, width=3, dash="dash"),
+        name="cluster coefficient (one cluster)"))
+    fig.add_trace(go.Scatter(
+        x=[None], y=[None], mode="lines",
+        line=dict(color=CLUSTERING_COEFF_COLOR, width=3, dash="dash"),
+        name="clustering coefficient (all points)"))
     base_layout(fig, title)
-    xmin = min(-0.15, min(widths) - 0.08)
-    fig.update_xaxes(range=[xmin, 1.08], title_text="sᵢ   (closer to +1 is a better fit)",
+    xmin = min(-0.70, min(widths) - 0.08)
+    fig.update_xaxes(range=[xmin, 1.05], title_text="s of each point",
                      dtick=0.25, gridcolor="#ddd", zeroline=True,
-                     zerolinecolor="#888", zerolinewidth=1, title_font=dict(size=16))
+                     zerolinecolor="#111", zerolinewidth=1.5, title_font=dict(size=16))
     fig.update_yaxes(tickmode="array", tickvals=tick_y, ticktext=tick_t,
                      range=[-0.8, y - gap + 0.4], showgrid=False,
                      zeroline=False, automargin=True, tickfont=dict(size=16))
-    fig.update_layout(margin=dict(l=200, r=24, t=56, b=48), bargap=0)
+    # The two mean-line traces keep their names for the tests and for
+    # a screen reader; the visible key is the HTML legend in sil-bar,
+    # because a Plotly legend does not fit this narrow projector panel.
+    fig.update_layout(margin=dict(l=150, r=16, t=52, b=48), bargap=0,
+                      showlegend=False)
     return fig
+
+
+def apply_sil_hover(fig, hover):
+    """Ring the scatter-plot point whose silhouette bar is hovered.
+
+    `hover` is Dash/Plotly hoverData (or None on unhover).  Previous
+    rings from this helper are removed first, so calling it again is safe.
+    """
+    if fig is None:
+        return fig
+    out = go.Figure(fig)
+    keep = [t for t in out.data if getattr(t, "name", None) != SIL_HOVER_NAME]
+    out.data = tuple(keep)
+    if not hover or not hover.get("points"):
+        return out
+    raw = hover["points"][0].get("customdata")
+    if isinstance(raw, (list, tuple, np.ndarray)):
+        raw = raw[0] if len(raw) else None
+    if raw is None:
+        return out
+    try:
+        idx = int(raw)
+    except (TypeError, ValueError):
+        return out
+    # Coordinates live on the main scatter trace (customdata = point index).
+    x = y = None
+    for t in out.data:
+        cd = t.customdata
+        if cd is None or t.x is None or t.y is None:
+            continue
+        cd = np.asarray(cd).reshape(-1)
+        hit = np.flatnonzero(cd == idx)
+        if len(hit):
+            x, y = float(np.asarray(t.x)[hit[0]]), float(np.asarray(t.y)[hit[0]])
+            break
+    if x is None:
+        return out
+    out.add_trace(go.Scatter(
+        x=[x], y=[y], mode="markers", hoverinfo="skip",
+        name=SIL_HOVER_NAME, showlegend=False,
+        marker=dict(size=26, color="rgba(0,0,0,0)",
+                    line=dict(color=hc.HIGHLIGHT, width=4))))
+    return out
 
 
 def build_view(data, cache, method, metric, mode, step, k, show_truth,
@@ -945,9 +1043,20 @@ def build_layout():
                                 html.Span(hc.SILHOUETTE_FORMULA[0], className="f-math"),
                                 html.Span(hc.SILHOUETTE_FORMULA[1], className="f-words"),
                             ], className="formula-bar sil-formula"),
+                            html.Div([
+                                html.Span("— —  cluster coefficient (one cluster)",
+                                          className="sil-key cluster-coeff"),
+                                html.Span("— —  clustering coefficient (all points)",
+                                          className="sil-key clustering-coeff"),
+                            ], id="sil-legend", className="sil-legend"),
+                            html.Div(
+                                "Each cluster’s bars form its silhouette (Rousseeuw, 1987).  "
+                                "Hover a bar to see a(i), b(i) and s, and to highlight the point.",
+                                id="sil-caption", className="sil-caption"),
                         ], id="sil-bar", className="sil-bar", style={"display": "none"}),
                         dcc.Graph(id="sil-graph", className="graph fill",
                                   config={"displaylogo": False, "responsive": True},
+                                  clear_on_unhover=True,
                                   style={"display": "none"}),
                     ], className="right-cell"),
                 ], className="graphs"),
@@ -1271,6 +1380,16 @@ def right_panel(view):
     if view == "sil":
         return hide, hide, hide, show, show
     return show, hide, hide, hide, hide
+
+
+@app.callback(Output("scatter", "figure", allow_duplicate=True),
+              Input("sil-graph", "hoverData"), State("scatter", "figure"),
+              prevent_initial_call=True)
+def highlight_sil_point(hover, fig):
+    """Hovering a silhouette bar rings that point on the scatter plot."""
+    if fig is None:
+        return no_update
+    return apply_sil_hover(fig, hover)
 
 
 @app.callback(

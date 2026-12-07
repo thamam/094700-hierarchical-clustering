@@ -884,6 +884,17 @@ def test_silhouette():
     check(abs(hc.silhouette_score(X, lab, "euclidean")
               - (sA + sB + sC) / 3) < 1e-12,
           "overall score is the mean of s_i")
+    parts = hc.silhouette_parts(X, lab, "euclidean")
+    check(parts is not None, "silhouette_parts returns (s, a, b)")
+    s_p, a_p, b_p = parts
+    check(np.allclose(s_p, got, atol=1e-12)
+          and np.allclose(a_p[:2], [d_ab, d_ab], atol=1e-12)
+          and np.isnan(a_p[2])
+          and np.allclose(b_p, [d_ac, d_bc, (d_ac + d_bc) / 2], atol=1e-12),
+          "silhouette_parts: a_i and b_i match the hand distances "
+          "(a_C is nan for the singleton)")
+    check(hc.silhouette_parts(X, np.array([0, 0, 0]), "euclidean") is None,
+          "silhouette_parts is undefined for K = 1")
 
     # Undefined cases
     check(hc.silhouette_samples(X, np.array([0, 0, 0]), "euclidean") is None
@@ -1007,6 +1018,64 @@ def test_silhouette():
     check(styles == (hide, show, show, hide, hide),
           "Similarity-matrix view still hides the dendrogram")
 
+    # Rousseeuw-style plot: cluster-mean lines, overall mean, hover, highlight
+    bar = next(tr for tr in sil_fig.data if tr.type == "bar")
+    names = [tr.name for tr in sil_fig.data if tr.name]
+    check("cluster coefficient (one cluster)" in names
+          and "clustering coefficient (all points)" in names,
+          "legend names the cluster and clustering coefficients")
+    check((sil_fig.layout.xaxis.title.text or "").startswith("s of each point"),
+          "x-axis title is 's of each point'")
+    red_shapes = [sh for sh in (sil_fig.layout.shapes or [])
+                  if sh.line and sh.line.dash == "dash"
+                  and str(sh.line.color).upper() == A.CLUSTER_COEFF_COLOR.upper()]
+    check(len(red_shapes) == 3,
+          f"one red dashed cluster-coefficient line per cluster "
+          f"(got {len(red_shapes)})")
+    hover0 = bar.hovertext[0] if bar.hovertext is not None else ""
+    check("a(i) =" in hover0 and "b(i) =" in hover0 and "s =" in hover0
+          and "point " in hover0 and "cluster " in hover0,
+          "bar hover lists point, cluster, a(i), b(i) and s")
+    check(bar.customdata is not None and len(bar.customdata) == 40,
+          "bars carry the point index as customdata")
+    # A known singleton in the 3-point figure
+    X3 = np.array([[0.0, 0.0], [0.0, 1.0], [10.0, 0.0]])
+    lab3 = np.array([0, 0, 1])
+    fig3 = A.silhouette_figure(X3, lab3, lab3, "euclidean", "t")
+    bar3 = next(tr for tr in fig3.data if tr.type == "bar")
+    texts = list(bar3.hovertext)
+    check(any("singleton" in h for h in texts),
+          "a singleton's hover marks a(i) as undefined")
+    # Hovering a bar rings that point on the scatter; unhover clears it
+    sc = A.render(data, cache, "average", "euclidean", "final", 39, 3, [])[0]
+    pid = int(np.asarray(bar.customdata).reshape(-1)[0])
+    hovered = A.apply_sil_hover(sc, {"points": [{"customdata": pid}]})
+    rings = [tr for tr in hovered.data if tr.name == A.SIL_HOVER_NAME]
+    check(len(rings) == 1 and abs(float(rings[0].x[0]) - float(X[pid, 0])) < 1e-9
+          and abs(float(rings[0].y[0]) - float(X[pid, 1])) < 1e-9,
+          f"hovering bar for point {pid} rings it on the scatter plot")
+    cleared = A.apply_sil_hover(hovered, None)
+    check(all(tr.name != A.SIL_HOVER_NAME for tr in cleared.data),
+          "unhover removes the silhouette highlight")
+    # layout exposes the on-slide caption
+    def _ids(node, out=None):
+        out = [] if out is None else out
+        cid = getattr(node, "id", None)
+        if cid:
+            out.append(cid)
+        children = getattr(node, "children", None)
+        if children is None:
+            return out
+        if not isinstance(children, (list, tuple)):
+            children = [children]
+        for ch in children:
+            _ids(ch, out)
+        return out
+    layout = A.app.layout() if callable(A.app.layout) else A.app.layout
+    ids = _ids(layout)
+    check("sil-caption" in ids and "sil-legend" in ids
+          and "sil-graph" in ids and "sil" in ids,
+          "layout includes sil-caption, sil-legend, sil-graph and the score id")
 
 
 if __name__ == "__main__":

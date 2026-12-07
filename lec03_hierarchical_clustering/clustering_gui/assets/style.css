@@ -180,3 +180,11 @@ header .sub { font-size: 18px; color: #333; }
   font-size: 18px; margin-right: 14px; letter-spacing: 0.3px; }
 .sil-formula .f-words { color: #333; font-style: italic; font-size: 15px;
   white-space: normal; }
+
+.sil-caption { font-size: 15px; color: #222; line-height: 1.35; padding: 2px 10px 4px; }
+
+.sil-legend { display: flex; flex-wrap: wrap; gap: 8px 18px; padding: 0 10px 2px;
+  font-size: 15px; font-weight: 700; }
+.sil-key { white-space: nowrap; }
+.sil-key.cluster-coeff { color: #D55E00; }
+.sil-key.clustering-coeff { color: #0072B2; }
